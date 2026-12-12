@@ -26,17 +26,17 @@ fun makePalette(base: Color, dark: Boolean): Palette =
             dark = true,
             bgTop = lerp(base, Color.Black, 0.32f),
             bg = lerp(base, Color.Black, 0.60f),
-            screenTop = lerp(base, Color.Black, 0.55f),
-            screenBottom = lerp(base, Color.Black, 0.80f),
+            screenTop = lerp(base, Color.Black, 0.50f),
+            screenBottom = lerp(base, Color.Black, 0.64f),
             headerTop = lerp(base, Color.Black, 0.34f),
-            headerBottom = lerp(base, Color.Black, 0.52f),
+            headerBottom = lerp(base, Color.Black, 0.46f),
             screenFg = Color(0xFFEDEDF0),
             highlight = Color(0xFF2F7FE8),
             highlightFg = Color.White,
-            wheel = lerp(base, Color.Black, 0.90f),
+            wheel = lerp(base, Color.Black, 0.74f),
             center = base,
             label = lerp(base, Color.White, 0.80f),
-            shadow = 0.60f
+            shadow = 0.16f
         )
     } else {
         Palette(
@@ -53,7 +53,7 @@ fun makePalette(base: Color, dark: Boolean): Palette =
             wheel = lerp(base, Color.White, 0.80f),
             center = lerp(base, Color.White, 0.55f),
             label = lerp(base, Color.Black, 0.55f),
-            shadow = 0.28f
+            shadow = 0.08f
         )
     }
 

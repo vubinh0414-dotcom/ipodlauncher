@@ -190,25 +190,25 @@ fun ClickWheel(
             }
 
             // bóng đổ của đĩa nổi: đặc sát mép đĩa rồi mờ dần ra ngoài, lệch xuống dưới
-            val sc = Offset(c.x, c.y + big * 0.06f)
+            val sc = Offset(c.x, c.y + big * 0.012f)
             drawCircle(
                 brush = Brush.radialGradient(
                     0.0f to Color.Black.copy(alpha = shadow),
-                    0.86f to Color.Black.copy(alpha = shadow),
+                    0.90f to Color.Black.copy(alpha = shadow),
                     1.0f to Color.Transparent,
                     center = sc,
-                    radius = big * 1.12f
+                    radius = big * 1.06f
                 ),
-                radius = big * 1.12f,
+                radius = big * 1.06f,
                 center = sc
             )
             // mặt đĩa
             drawCircle(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        lerp(wheel, Color.White, 0.16f),
+                        lerp(wheel, Color.White, 0.06f),
                         wheel,
-                        lerp(wheel, Color.Black, if (light) 0.10f else 0.35f)
+                        lerp(wheel, Color.Black, if (light) 0.06f else 0.18f)
                     ),
                     start = Offset(c.x - big * 0.7f, c.y - big),
                     end = Offset(c.x + big * 0.7f, c.y + big)
@@ -218,7 +218,7 @@ fun ClickWheel(
             )
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.08f), Color.Transparent),
+                    colors = listOf(Color.White.copy(alpha = 0.04f), Color.Transparent),
                     center = Offset(c.x, c.y - big * 0.55f),
                     radius = big * 0.8f
                 ),
@@ -233,9 +233,9 @@ fun ClickWheel(
                         Color.Black.copy(alpha = 0.10f),
                         Color.White.copy(alpha = 0.60f)
                     ) else listOf(
-                        Color.White.copy(alpha = 0.55f),
-                        Color.White.copy(alpha = 0.06f),
-                        Color.White.copy(alpha = 0.22f)
+                        Color.White.copy(alpha = 0.42f),
+                        Color.White.copy(alpha = 0.14f),
+                        Color.White.copy(alpha = 0.28f)
                     ),
                     start = Offset(c.x - big, c.y - big),
                     end = Offset(c.x + big, c.y + big)
@@ -244,6 +244,15 @@ fun ClickWheel(
                 center = c,
                 style = Stroke(width = 1.5.dp.toPx())
             )
+            // quầng sáng rất nhẹ ngay ngoài mép (đĩa chỉ nổi lên một chút)
+            if (!light) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.05f),
+                    radius = big + 1.5.dp.toPx(),
+                    center = c,
+                    style = Stroke(width = 3.dp.toPx())
+                )
+            }
             // chỗ bị nhấn lõm tối đi, phía đối diện kênh lên sáng hơn
             if (m > 0.01f) {
                 val sh = if (light) 0.6f else 1f
@@ -277,7 +286,7 @@ fun ClickWheel(
             drawCircle(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = if (light) 0.30f else 0.70f),
+                        Color.Black.copy(alpha = if (light) 0.22f else 0.45f),
                         Color.White.copy(alpha = if (light) 0.95f else 0.26f)
                     ),
                     start = Offset(c.x, c.y - cr2),

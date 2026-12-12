@@ -356,13 +356,17 @@ fun ScreenFrame(
     val shape = RoundedCornerShape(14.dp)
     Column(
         modifier
-            .shadow(14.dp, shape)
+            .shadow(
+                2.dp, shape,
+                ambientColor = Color.Black.copy(alpha = 0.35f),
+                spotColor = Color.Black.copy(alpha = 0.35f)
+            )
             .clip(shape)
             .background(Brush.verticalGradient(listOf(pal.screenTop, pal.screenBottom)))
             .border(
                 1.dp,
                 Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.04f))
+                    listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.03f))
                 ),
                 shape
             )
@@ -372,17 +376,17 @@ fun ScreenFrame(
             Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(Color.Black.copy(alpha = 0.30f))
         )
         Box(Modifier.fillMaxSize()) {
             content()
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(7.dp)
+                    .height(4.dp)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.32f), Color.Transparent)
+                            listOf(Color.Black.copy(alpha = 0.16f), Color.Transparent)
                         )
                     )
             )
