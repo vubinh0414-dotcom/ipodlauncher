@@ -16,41 +16,44 @@ data class Palette(
     val highlightFg: Color,
     val wheel: Color,
     val center: Color,
-    val label: Color
+    val label: Color,
+    val shadow: Float
 )
 
 fun makePalette(base: Color, dark: Boolean): Palette =
     if (dark) {
         Palette(
             dark = true,
-            bgTop = lerp(base, Color.Black, 0.50f),
-            bg = lerp(base, Color.Black, 0.76f),
-            screenTop = lerp(base, Color.Black, 0.68f),
-            screenBottom = lerp(base, Color.Black, 0.88f),
-            headerTop = lerp(base, Color.Black, 0.48f),
-            headerBottom = lerp(base, Color.Black, 0.68f),
+            bgTop = lerp(base, Color.Black, 0.32f),
+            bg = lerp(base, Color.Black, 0.60f),
+            screenTop = lerp(base, Color.Black, 0.55f),
+            screenBottom = lerp(base, Color.Black, 0.80f),
+            headerTop = lerp(base, Color.Black, 0.34f),
+            headerBottom = lerp(base, Color.Black, 0.52f),
             screenFg = Color(0xFFEDEDF0),
-            highlight = lerp(base, Color.White, 0.22f),
+            highlight = Color(0xFF2F7FE8),
             highlightFg = Color.White,
             wheel = lerp(base, Color.Black, 0.90f),
-            center = lerp(base, Color.Black, 0.38f),
-            label = lerp(base, Color.White, 0.80f)
+            center = base,
+            label = lerp(base, Color.White, 0.80f),
+            shadow = 0.60f
         )
     } else {
         Palette(
             dark = false,
-            bgTop = lerp(base, Color.White, 0.35f),
-            bg = base,
-            screenTop = lerp(base, Color.White, 0.88f),
+            bgTop = lerp(base, Color.White, 0.40f),
+            bg = lerp(base, Color.White, 0.10f),
+            screenTop = lerp(base, Color.White, 0.90f),
             screenBottom = lerp(base, Color.White, 0.55f),
-            headerTop = lerp(base, Color.White, 0.95f),
+            headerTop = lerp(base, Color.White, 0.97f),
             headerBottom = lerp(base, Color.White, 0.65f),
             screenFg = Color(0xFF1A1A1A),
-            highlight = Color(0xFF1B58C8),
+            highlight = Color(0xFF2A56B0),
             highlightFg = Color.White,
-            wheel = lerp(base, Color.Black, 0.88f),
-            center = lerp(base, Color.White, 0.10f),
-            label = Color.White
+            wheel = lerp(base, Color.White, 0.80f),
+            center = lerp(base, Color.White, 0.55f),
+            label = lerp(base, Color.Black, 0.55f),
+            shadow = 0.28f
         )
     }
 

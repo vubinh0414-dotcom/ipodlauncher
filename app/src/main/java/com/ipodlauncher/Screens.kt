@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,8 +80,10 @@ import kotlinx.coroutines.launch
 fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
     val ctx = LocalContext.current
     val view = LocalView.current
-    var baseInt by remember { mutableIntStateOf(prefs.base) }
-    var dark by remember { mutableStateOf(prefs.dark) }
+    var ts by remember { mutableStateOf(prefs.themeState()) }
+    val sysDark = isSystemInDarkTheme()
+    val dark = if (ts.auto) sysDark else ts.forceDark
+    val baseInt = if (dark) ts.darkBase else ts.lightBase
     var buttons by remember { mutableStateOf(List(4) { prefs.button(it) }) }
     val pal = remember(baseInt, dark) { makePalette(Color(baseInt), dark) }
     val pager = rememberPagerState(initialPage = 1) { 3 }
@@ -147,13 +150,11 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
 
     if (showSettings) {
         SettingsDialog(
-            baseInt = baseInt,
+            ts = ts,
             dark = dark,
-            onTheme = { b, d ->
-                baseInt = b
-                dark = d
-                prefs.base = b
-                prefs.dark = d
+            onTheme = { n ->
+                ts = n
+                prefs.saveTheme(n)
             },
             buttons = buttons,
             apps = apps,
@@ -303,12 +304,13 @@ fun HomePage(
                 onLaunch = { app, r -> launchShown(app, r) }
             )
         }
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(30.dp))
         ClickWheel(
             modifier = Modifier.fillMaxWidth(0.85f),
             wheel = pal.wheel,
             center = pal.center,
             labelColor = pal.label,
+            shadow = pal.shadow,
             labels = buttons.map { it.label },
             haptics = haptics,
             onStep = { move(it) },
@@ -551,17 +553,23 @@ private fun describe(a: BtnAction?): String {
 
 @Composable
 fun SettingsDialog(
-    baseInt: Int,
+    ts: ThemeState,
     dark: Boolean,
-    onTheme: (Int, Boolean) -> Unit,
+    onTheme: (ThemeState) -> Unit,
     buttons: List<BtnAction>,
     apps: List<AppInfo>,
     onSetButton: (Int, BtnAction) -> Unit,
     onDismiss: () -> Unit
 ) {
     var pick by remember { mutableIntStateOf(-1) }
+    val baseInt = if (dark) ts.darkBase else ts.lightBase
     val c = Color(baseInt)
     val slots = listOf("Trên", "Trái", "Phải", "Dưới")
+
+    fun setBase(v: Int) {
+        onTheme(if (dark) ts.copy(darkBase = v) else ts.copy(lightBase = v))
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Xong") } },
@@ -572,7 +580,8 @@ fun SettingsDialog(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ThemePresets.forEach { p ->
-                        val on = p.base.toArgb() == baseInt && p.dark == dark
+                        val cur = if (p.dark) ts.darkBase else ts.lightBase
+                        val on = p.base.toArgb() == cur && p.dark == dark
                         Box(
                             Modifier
                                 .size(34.dp)
@@ -580,22 +589,41 @@ fun SettingsDialog(
                                 .background(p.base)
                                 .border(
                                     if (on) 3.dp else 1.dp,
-                                    if (on) Color(0xFF1B58C8) else Color.Gray,
+                                    if (on) Color(0xFF2F7FE8) else Color.Gray,
                                     CircleShape
                                 )
-                                .clickable { onTheme(p.base.toArgb(), p.dark) }
+                                .clickable {
+                                    val n = if (p.dark) ts.copy(darkBase = p.base.toArgb())
+                                    else ts.copy(lightBase = p.base.toArgb())
+                                    onTheme(if (ts.auto) n else n.copy(forceDark = p.dark))
+                                }
                         )
                     }
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Nền tối", modifier = Modifier.weight(1f))
-                    Switch(checked = dark, onCheckedChange = { onTheme(baseInt, it) })
+                    Text("Tự động theo hệ thống", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = ts.auto,
+                        onCheckedChange = { onTheme(ts.copy(auto = it, forceDark = dark)) }
+                    )
                 }
-                Text("Màu chủ đạo", fontWeight = FontWeight.Bold)
-                Slider(value = c.red, onValueChange = { onTheme(Color(it, c.green, c.blue).toArgb(), dark) })
-                Slider(value = c.green, onValueChange = { onTheme(Color(c.red, it, c.blue).toArgb(), dark) })
-                Slider(value = c.blue, onValueChange = { onTheme(Color(c.red, c.green, it).toArgb(), dark) })
+                if (!ts.auto) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Nền tối", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = ts.forceDark,
+                            onCheckedChange = { onTheme(ts.copy(forceDark = it)) }
+                        )
+                    }
+                }
+                Text(
+                    "Màu chủ đạo (" + (if (dark) "nền tối" else "nền sáng") + ")",
+                    fontWeight = FontWeight.Bold
+                )
+                Slider(value = c.red, onValueChange = { setBase(Color(it, c.green, c.blue).toArgb()) })
+                Slider(value = c.green, onValueChange = { setBase(Color(c.red, it, c.blue).toArgb()) })
+                Slider(value = c.blue, onValueChange = { setBase(Color(c.red, c.green, it).toArgb()) })
                 Spacer(Modifier.height(8.dp))
                 Text("4 nút vòng tròn", fontWeight = FontWeight.Bold)
                 slots.forEachIndexed { i, s ->
@@ -674,7 +702,7 @@ fun ActionPicker(
             PickItem("Chuyển trang: Widget") { onPick(BtnAction("page", "0", "Widgets")) },
             PickItem("Chuyển trang: Home") { onPick(BtnAction("page", "1", "Home")) },
             PickItem("Chuyển trang: All Apps") { onPick(BtnAction("page", "2", "Apps")) },
-            PickItem("Tìm kiếm") { onPick(BtnAction("search", "", "Search")) },
+            PickItem("Tìm kiếm") { onPick(BtnAction("search", "", "@search")) },
             PickItem("Cuộn lên 1 trang") { onPick(BtnAction("pgup", "", "◀◀")) },
             PickItem("Cuộn xuống 1 trang") { onPick(BtnAction("pgdn", "", "▶▶")) },
             PickItem("Cài đặt (MENU)") { onPick(BtnAction("settings", "", "MENU")) },

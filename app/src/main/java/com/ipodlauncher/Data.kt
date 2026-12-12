@@ -122,6 +122,13 @@ data class BtnAction(val type: String, val arg: String = "", val label: String =
     }
 }
 
+data class ThemeState(
+    val auto: Boolean,
+    val forceDark: Boolean,
+    val darkBase: Int,
+    val lightBase: Int
+)
+
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
@@ -129,17 +136,21 @@ class Prefs(ctx: Context) {
         Stats.init(ctx)
     }
 
-    var base: Int
-        get() = sp.getInt("base", 0xFF74747E.toInt())
-        set(v) {
-            sp.edit().putInt("base", v).apply()
-        }
+    fun themeState(): ThemeState = ThemeState(
+        auto = sp.getBoolean("auto", true),
+        forceDark = sp.getBoolean("force_dark", true),
+        darkBase = sp.getInt("dark_base", 0xFF74747E.toInt()),
+        lightBase = sp.getInt("light_base", 0xFFC4C7CE.toInt())
+    )
 
-    var dark: Boolean
-        get() = sp.getBoolean("dark", true)
-        set(v) {
-            sp.edit().putBoolean("dark", v).apply()
-        }
+    fun saveTheme(t: ThemeState) {
+        sp.edit()
+            .putBoolean("auto", t.auto)
+            .putBoolean("force_dark", t.forceDark)
+            .putInt("dark_base", t.darkBase)
+            .putInt("light_base", t.lightBase)
+            .apply()
+    }
 
     private val defaults = listOf(
         BtnAction("settings", "", "MENU"),
