@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.os.Process
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.View
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
@@ -32,10 +35,16 @@ fun loadApps(ctx: Context): List<AppInfo> {
         .sortedBy { it.label.lowercase() }
 }
 
-fun launchApp(ctx: Context, view: View, app: AppInfo, r: Rect) {
+fun centerRect(view: View): Rect {
+    val w = view.width.toFloat()
+    val h = view.height.toFloat()
+    return Rect(w / 2f - 40f, h / 3f, w / 2f + 40f, h / 3f + 80f)
+}
+
+fun launchComponent(ctx: Context, view: View, cn: ComponentName, r: Rect) {
     val intent = Intent(Intent.ACTION_MAIN)
         .addCategory(Intent.CATEGORY_LAUNCHER)
-        .setComponent(app.component)
+        .setComponent(cn)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
     try {
         val opts = ActivityOptions.makeScaleUpAnimation(
@@ -50,6 +59,52 @@ fun launchApp(ctx: Context, view: View, app: AppInfo, r: Rect) {
     }
 }
 
+fun launchApp(ctx: Context, view: View, app: AppInfo, r: Rect) =
+    launchComponent(ctx, view, app.component, r)
+
+/** Danh sách shortcut (id, nhãn) của 1 app. Cần launcher là launcher mặc định. */
+fun loadShortcuts(ctx: Context, pkg: String): List<Pair<String, String>> {
+    val la = ctx.getSystemService(LauncherApps::class.java) ?: return emptyList()
+    return try {
+        val q = LauncherApps.ShortcutQuery()
+            .setPackage(pkg)
+            .setQueryFlags(
+                LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+            )
+        la.getShortcuts(q, Process.myUserHandle())
+            ?.map { Pair(it.id, (it.shortLabel ?: it.id).toString()) }
+            ?: emptyList()
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
+
+fun launchShortcut(ctx: Context, arg: String) {
+    val parts = arg.split("\u001E", limit = 2)
+    if (parts.size < 2) return
+    val la = ctx.getSystemService(LauncherApps::class.java) ?: return
+    try {
+        la.startShortcut(parts[0], parts[1], null, null, Process.myUserHandle())
+    } catch (_: Exception) {
+    }
+}
+
+/** Hành động gán cho 1 nút của vòng tròn. */
+data class BtnAction(val type: String, val arg: String = "", val label: String = "") {
+    fun encode(): String = listOf(type, arg, label).joinToString("\u001F")
+
+    companion object {
+        fun decode(s: String?): BtnAction? {
+            if (s == null) return null
+            val p = s.split("\u001F", limit = 3)
+            if (p.size < 3) return null
+            return BtnAction(p[0], p[1], p[2])
+        }
+    }
+}
+
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
@@ -58,4 +113,41 @@ class Prefs(ctx: Context) {
         set(v) {
             sp.edit().putInt("theme", v).apply()
         }
+
+    private val defaults = listOf(
+        BtnAction("settings", "", "MENU"),
+        BtnAction("pgup", "", "◀◀"),
+        BtnAction("pgdn", "", "▶▶"),
+        BtnAction("page", "2", "▶ II")
+    )
+
+    // 0 = trên, 1 = trái, 2 = phải, 3 = dưới
+    fun button(i: Int): BtnAction =
+        BtnAction.decode(sp.getString("btn$i", null)) ?: defaults[i]
+
+    fun setButton(i: Int, a: BtnAction) {
+        sp.edit().putString("btn$i", a.encode()).apply()
+    }
+}
+
+class Haptics(ctx: Context) {
+    private val vib: Vibrator? = try {
+        ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
+    } catch (e: Exception) {
+        null
+    }
+
+    fun tick() {
+        try {
+            vib?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+        } catch (_: Exception) {
+        }
+    }
+
+    fun click() {
+        try {
+            vib?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+        } catch (_: Exception) {
+        }
+    }
 }
