@@ -282,10 +282,14 @@ private fun WidgetPicker(
 ) {
     val ctx = LocalContext.current
     val pm = ctx.packageManager
+    fun appLabel(p: AppWidgetProviderInfo): String = try {
+        pm.getApplicationLabel(pm.getApplicationInfo(p.provider.packageName, 0)).toString()
+    } catch (e: Exception) {
+        ""
+    }
     val providers = remember {
         env.widgetMgr.installedProviders.sortedBy {
-            pm.getApplicationLabel(it.providerInfo.applicationInfo).toString().lowercase() +
-                it.loadLabel(pm).lowercase()
+            appLabel(it).lowercase() + it.loadLabel(pm).lowercase()
         }
     }
     AlertDialog(
@@ -297,8 +301,7 @@ private fun WidgetPicker(
             LazyColumn(Modifier.height(420.dp)) {
                 itemsIndexed(providers) { _, p ->
                     Text(
-                        pm.getApplicationLabel(p.providerInfo.applicationInfo).toString() +
-                            " · " + p.loadLabel(pm),
+                        appLabel(p).let { a -> if (a.isEmpty()) "" else a + " · " } + p.loadLabel(pm),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onPick(p) }
