@@ -125,7 +125,8 @@ data class BtnAction(val type: String, val arg: String = "", val label: String =
 data class WidgetStyle(
     val radius: Int,
     val transparent: Boolean,
-    val textColor: Int
+    val textColor: Int,
+    val hideTitle: Boolean = false
 )
 
 data class WidgetItem(val id: Int, val heightDp: Int)
@@ -154,7 +155,8 @@ class Prefs(ctx: Context) {
     fun widgetStyle(): WidgetStyle = WidgetStyle(
         radius = sp.getInt("w_radius", 20),
         transparent = sp.getBoolean("w_transp", false),
-        textColor = sp.getInt("w_color", 0xFFFFFFFF.toInt())
+        textColor = sp.getInt("w_color", 0xFFFFFFFF.toInt()),
+        hideTitle = sp.getBoolean("w_hide_title", false)
     )
 
     fun saveWidgetStyle(s: WidgetStyle) {
@@ -162,6 +164,7 @@ class Prefs(ctx: Context) {
             .putInt("w_radius", s.radius)
             .putBoolean("w_transp", s.transparent)
             .putInt("w_color", s.textColor)
+            .putBoolean("w_hide_title", s.hideTitle)
             .apply()
     }
 
@@ -178,6 +181,16 @@ class Prefs(ctx: Context) {
 
     fun saveWidgets(l: List<WidgetItem>) {
         sp.edit().putString("widgets", l.joinToString(";") { it.id.toString() + ":" + it.heightDp }).apply()
+    }
+
+    fun homeSet(): Set<String>? {
+        val raw = sp.getString("home_apps", null) ?: return null
+        return raw.split("\n").filter { it.isNotBlank() }.toSet()
+    }
+
+    fun saveHomeSet(s: Set<String>?) {
+        if (s == null) sp.edit().remove("home_apps").apply()
+        else sp.edit().putString("home_apps", s.joinToString("\n")).apply()
     }
 
     fun saveTheme(t: ThemeState) {

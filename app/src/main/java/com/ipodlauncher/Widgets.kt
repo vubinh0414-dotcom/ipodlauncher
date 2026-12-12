@@ -119,9 +119,19 @@ fun WidgetPage(
             .padding(16.dp),
         header = {
             ScreenHeader(
-                title = "Widgets",
+                title = if (ws.hideTitle) "" else "Widgets",
                 pal = pal,
                 onLongPress = onSettings,
+                leading = {
+                    Text(
+                        "+",
+                        color = pal.screenFg,
+                        fontSize = 24.sp,
+                        modifier = Modifier
+                            .clickable { showPicker = true }
+                            .padding(horizontal = 14.dp, vertical = 2.dp)
+                    )
+                },
                 trailing = {
                     Text(
                         if (edit) "Xong" else "Sửa",
@@ -143,7 +153,7 @@ fun WidgetPage(
         ) {
             if (items.isEmpty()) {
                 Text(
-                    "Chưa có widget nào.",
+                    "Chưa có widget nào. Bấm + để thêm.",
                     color = pal.screenFg.copy(alpha = 0.6f),
                     fontSize = 15.sp,
                     textAlign = TextAlign.Center,
@@ -174,18 +184,6 @@ fun WidgetPage(
                     Spacer(Modifier.height(10.dp))
                 }
             }
-            Text(
-                "＋ Thêm widget",
-                color = pal.screenFg.copy(alpha = 0.85f),
-                fontSize = 16.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(pal.screenFg.copy(alpha = 0.08f))
-                    .clickable { showPicker = true }
-                    .padding(vertical = 14.dp)
-            )
         }
     }
 

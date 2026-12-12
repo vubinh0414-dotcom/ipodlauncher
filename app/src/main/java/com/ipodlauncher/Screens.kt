@@ -1,15 +1,22 @@
 package com.ipodlauncher
 
 import android.content.ComponentName
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -37,6 +45,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -70,7 +79,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,6 +99,11 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
     var showSettings by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var wstyle by remember { mutableStateOf(prefs.widgetStyle()) }
+    var homeSet by remember { mutableStateOf(prefs.homeSet()) }
+    val homeApps = remember(apps, homeSet) {
+        val s = homeSet
+        if (s == null) apps else apps.filter { s.contains(it.component.flattenToString()) }
+    }
 
     LaunchedEffect(dark) {
         val t = android.graphics.Color.TRANSPARENT
@@ -125,6 +138,20 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
         Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(pal.bgTop, pal.bg)))
+            .pointerInput(Unit) {
+                // kéo xuống ở chỗ trống: thông báo; kéo lên ở chỗ trống: tìm kiếm
+                var total = 0f
+                val th = 90.dp.toPx()
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = {
+                        if (total > th) openNotificationShade(ctx)
+                        else if (total < -th) runAction(BtnAction("search"))
+                    },
+                    onDragCancel = { total = 0f },
+                    onVerticalDrag = { _, dy -> total += dy }
+                )
+            }
     ) {
         Box(
             Modifier
@@ -136,6 +163,7 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
                     0 -> WidgetPage(pal, env, prefs, wstyle) { showSettings = true }
                     1 -> HomePage(
                         apps = apps,
+                        homeApps = homeApps,
                         pal = pal,
                         buttons = buttons,
                         searching = searching,
@@ -162,8 +190,13 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
                 wstyle = n
                 prefs.saveWidgetStyle(n)
             },
-            buttons = buttons,
             apps = apps,
+            homeSet = homeSet,
+            onHomeSet = { n ->
+                homeSet = n
+                prefs.saveHomeSet(n)
+            },
+            buttons = buttons,
             onSetButton = { i, a ->
                 prefs.setButton(i, a)
                 buttons = buttons.toMutableList().also { l -> l[i] = a }
@@ -174,15 +207,9 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
 }
 
 @Composable
-fun PlaceholderPage(text: String, pal: Palette) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text, color = pal.screenFg, fontSize = 18.sp, textAlign = TextAlign.Center)
-    }
-}
-
-@Composable
 fun HomePage(
     apps: List<AppInfo>,
+    homeApps: List<AppInfo>,
     pal: Palette,
     buttons: List<BtnAction>,
     searching: Boolean,
@@ -198,10 +225,13 @@ fun HomePage(
     val focus = remember { FocusRequester() }
     var selected by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
+    var expanded by remember { mutableStateOf(emptySet<String>()) }
+    var listBounds by remember { mutableStateOf(Rect.Zero) }
+    val notifs = NotifStore.byPkg
 
-    val shown = remember(apps, query, searching) {
+    val shown = remember(apps, homeApps, query, searching) {
         when {
-            !searching -> apps
+            !searching -> homeApps
             query.isBlank() ->
                 apps.sortedByDescending { Stats.count(it.component.flattenToString()) }.take(10)
             else -> apps.filter { it.label.contains(query, ignoreCase = true) }
@@ -210,6 +240,20 @@ fun HomePage(
     val footer: String? =
         if (searching && query.isNotBlank()) "Tìm \"" + query + "\" trên Google" else null
     val maxIndex = shown.size - 1 + (if (footer != null) 1 else 0)
+
+    // chỉ số trong LazyColumn = chỉ số app + số khối thông báo đang mở phía trên nó
+    fun bandsBefore(i: Int): Int {
+        var n = 0
+        for (j in 0 until minOf(i, shown.size)) {
+            val a = shown[j]
+            if (expanded.contains(a.component.flattenToString()) &&
+                notifs[a.component.packageName]?.isNotEmpty() == true
+            ) n++
+        }
+        return n
+    }
+
+    fun lazyIdx(i: Int): Int = i + bandsBefore(i)
 
     LaunchedEffect(searching) {
         if (searching) {
@@ -226,15 +270,16 @@ fun HomePage(
         selected = 0
         state.scrollToItem(0)
     }
-    LaunchedEffect(selected) {
+    LaunchedEffect(selected, expanded) {
         val vis = state.layoutInfo.visibleItemsInfo
         if (vis.isNotEmpty()) {
+            val li = lazyIdx(selected)
             val first = vis.first().index
             val last = vis.last().index
-            if (selected <= first) {
-                state.scrollToItem(selected)
-            } else if (selected >= last) {
-                state.scrollToItem((selected - vis.size + 2).coerceAtLeast(0))
+            if (li <= first) {
+                state.scrollToItem(li)
+            } else if (li >= last) {
+                state.scrollToItem((li - vis.size + 2).coerceAtLeast(0))
             }
         }
     }
@@ -256,12 +301,28 @@ fun HomePage(
         if (searching) onSearching(false)
     }
 
+    fun selectedRect(): Rect {
+        val li = lazyIdx(selected)
+        val info = state.layoutInfo.visibleItemsInfo.firstOrNull { x -> x.index == li }
+            ?: return centerRect(view)
+        val top = listBounds.top + info.offset
+        return Rect(listBounds.left, top, listBounds.right, top + info.size)
+    }
+
     fun center() {
         if (selected < shown.size) {
-            launchShown(shown[selected], centerRect(view))
+            launchShown(shown[selected], selectedRect())
         } else if (footer != null) {
             doGoogle()
         }
+    }
+
+    fun openNotif(n: NotifItem) {
+        try {
+            n.intent?.send()
+        } catch (_: Exception) {
+        }
+        if (searching) onSearching(false)
     }
 
     fun handleButton(i: Int) {
@@ -305,8 +366,15 @@ fun HomePage(
                 textColor = pal.screenFg,
                 highlight = pal.highlight,
                 highlightFg = pal.highlightFg,
+                modifier = Modifier.onGloballyPositioned { listBounds = it.boundsInWindow() },
                 footer = footer,
                 onFooter = { doGoogle() },
+                pal = pal,
+                notifs = notifs,
+                expanded = expanded,
+                onToggle = { k -> expanded = if (expanded.contains(k)) expanded - k else expanded + k },
+                onNotifClick = { n -> openNotif(n) },
+                onNotifDismiss = { n -> NotifService.cancel(n.key) },
                 onLaunch = { app, r -> launchShown(app, r) }
             )
         }
@@ -332,6 +400,8 @@ fun AllAppsPage(apps: List<AppInfo>, pal: Palette, onSettings: () -> Unit) {
     val ctx = LocalContext.current
     val view = LocalView.current
     val state = rememberLazyListState()
+    var expanded by remember { mutableStateOf(emptySet<String>()) }
+    val notifs = NotifStore.byPkg
     ScreenFrame(
         pal = pal,
         modifier = Modifier
@@ -346,12 +416,23 @@ fun AllAppsPage(apps: List<AppInfo>, pal: Palette, onSettings: () -> Unit) {
             textColor = pal.screenFg,
             highlight = pal.highlight,
             highlightFg = pal.highlightFg,
+            pal = pal,
+            notifs = notifs,
+            expanded = expanded,
+            onToggle = { k -> expanded = if (expanded.contains(k)) expanded - k else expanded + k },
+            onNotifClick = { n ->
+                try {
+                    n.intent?.send()
+                } catch (_: Exception) {
+                }
+            },
+            onNotifDismiss = { n -> NotifService.cancel(n.key) },
             onLaunch = { app, r -> launchApp(ctx, view, app, r) }
         )
     }
 }
 
-/** Khung màn hình: nổi lên so với nền, thanh tiêu đề nổi lên so với list. */
+/** Khung màn hình: nổi lên nhẹ so với nền, thanh tiêu đề nổi lên nhẹ so với list. */
 @Composable
 fun ScreenFrame(
     pal: Palette,
@@ -411,6 +492,7 @@ fun ScreenHeader(
     onSubmit: () -> Unit = {},
     onClose: () -> Unit = {},
     focus: FocusRequester? = null,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     Box(
@@ -465,13 +547,20 @@ fun ScreenHeader(
             }
         } else {
             Text(title, color = pal.screenFg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        }
-        if (trailing != null) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 6.dp)
-            ) { trailing() }
+            if (leading != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 2.dp)
+                ) { leading() }
+            }
+            if (trailing != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp)
+                ) { trailing() }
+            }
         }
     }
 }
@@ -484,40 +573,61 @@ fun AppList(
     textColor: Color,
     highlight: Color,
     highlightFg: Color,
+    modifier: Modifier = Modifier,
     footer: String? = null,
     onFooter: () -> Unit = {},
+    pal: Palette? = null,
+    notifs: Map<String, List<NotifItem>> = emptyMap(),
+    expanded: Set<String> = emptySet(),
+    onToggle: (String) -> Unit = {},
+    onNotifClick: (NotifItem) -> Unit = {},
+    onNotifDismiss: (NotifItem) -> Unit = {},
     onLaunch: (AppInfo, Rect) -> Unit
 ) {
     val hlBrush = Brush.verticalGradient(listOf(lerp(highlight, Color.White, 0.18f), highlight))
-    LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
-        itemsIndexed(apps, key = { _, a -> a.component.flattenToString() }) { i, app ->
-            var bounds by remember { mutableStateOf(Rect.Zero) }
-            val sel = i == selected
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .then(if (sel) Modifier.background(hlBrush) else Modifier)
-                    .onGloballyPositioned { bounds = it.boundsInWindow() }
-                    .clickable { onLaunch(app, bounds) }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Image(
-                    bitmap = app.icon,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    app.label,
-                    color = if (sel) highlightFg else textColor,
-                    fontSize = 17.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+    LazyColumn(state = state, modifier = modifier.fillMaxSize()) {
+        apps.forEachIndexed { i, app ->
+            val key = app.component.flattenToString()
+            val list = notifs[app.component.packageName]
+            item(key = key) {
+                var bounds by remember { mutableStateOf(Rect.Zero) }
+                val sel = i == selected
+                val count = list?.size ?: 0
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .then(if (sel) Modifier.background(hlBrush) else Modifier)
+                        .onGloballyPositioned { bounds = it.boundsInWindow() }
+                        .clickable { onLaunch(app, bounds) }
+                        .padding(start = 12.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Image(
+                        bitmap = app.icon,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        app.label,
+                        color = if (sel) highlightFg else textColor,
+                        fontSize = 17.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (pal != null && count > 0) {
+                        NotifBadge(count, pal) { onToggle(key) }
+                    }
+                }
+            }
+            if (pal != null && !list.isNullOrEmpty() && expanded.contains(key)) {
+                item(key = "n:" + key) {
+                    NotifBand(list, pal, onNotifClick, onNotifDismiss)
+                }
             }
         }
         if (footer != null) {
@@ -539,7 +649,12 @@ fun AppList(
                             .background((if (sel) highlightFg else textColor).copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("G", color = if (sel) highlightFg else textColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "G",
+                            color = if (sel) highlightFg else textColor,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                     Spacer(Modifier.width(12.dp))
                     Text(
@@ -551,6 +666,123 @@ fun AppList(
                     )
                 }
             }
+        }
+    }
+}
+
+/** Badge tròn nổi lên nhẹ, cùng màu thanh banner, ở bên phải mỗi dòng app. */
+@Composable
+private fun NotifBadge(count: Int, pal: Palette, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(36.dp)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier
+                .size(26.dp)
+                .shadow(2.dp, CircleShape)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(pal.headerTop, pal.headerBottom)))
+                .border(
+                    1.dp,
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.05f))
+                    ),
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                if (count > 99) "99+" else count.toString(),
+                color = pal.screenFg,
+                fontSize = if (count > 99) 9.sp else 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+/** Khối nội dung thông báo: lõm hơn nền ngoài, nền sáng hơn nền ngoài một chút (như mở hai cánh cửa). */
+@Composable
+private fun NotifBand(
+    list: List<NotifItem>,
+    pal: Palette,
+    onClick: (NotifItem) -> Unit,
+    onDismiss: (NotifItem) -> Unit
+) {
+    val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
+    AnimatedVisibility(visibleState = visibleState, enter = expandVertically() + fadeIn()) {
+        val band = lerp(pal.bg, Color.White, if (pal.dark) 0.10f else 0.35f)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .background(band)
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                list.forEach { n ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clickable { onClick(n) }
+                            .padding(start = 20.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            if (n.title.isNotBlank()) {
+                                Text(
+                                    n.title,
+                                    color = pal.screenFg,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (n.text.isNotBlank()) {
+                                Text(
+                                    n.text,
+                                    color = pal.screenFg.copy(alpha = 0.75f),
+                                    fontSize = 13.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (n.clearable) {
+                            Text(
+                                "✕",
+                                color = pal.screenFg.copy(alpha = 0.6f),
+                                fontSize = 14.sp,
+                                modifier = Modifier
+                                    .clickable { onDismiss(n) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            // bóng đổ bên trong ở mép trên và mép dưới: cảm giác lõm sâu xuống
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(9.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.40f), Color.Transparent))
+                    )
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(9.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.40f)))
+                    )
+            )
         }
     }
 }
@@ -576,12 +808,16 @@ fun SettingsDialog(
     onTheme: (ThemeState) -> Unit,
     ws: WidgetStyle,
     onWidgetStyle: (WidgetStyle) -> Unit,
-    buttons: List<BtnAction>,
     apps: List<AppInfo>,
+    homeSet: Set<String>?,
+    onHomeSet: (Set<String>?) -> Unit,
+    buttons: List<BtnAction>,
     onSetButton: (Int, BtnAction) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val ctx = LocalContext.current
     var pick by remember { mutableIntStateOf(-1) }
+    var showHome by remember { mutableStateOf(false) }
     val baseInt = if (dark) ts.darkBase else ts.lightBase
     val c = Color(baseInt)
     val slots = listOf("Trên", "Trái", "Phải", "Dưới")
@@ -644,6 +880,36 @@ fun SettingsDialog(
                 Slider(value = c.red, onValueChange = { setBase(Color(it, c.green, c.blue).toArgb()) })
                 Slider(value = c.green, onValueChange = { setBase(Color(c.red, it, c.blue).toArgb()) })
                 Slider(value = c.blue, onValueChange = { setBase(Color(c.red, c.green, it).toArgb()) })
+
+                Spacer(Modifier.height(8.dp))
+                Text("Màn hình Home", fontWeight = FontWeight.Bold)
+                Text(
+                    "Ứng dụng hiện trên Home: " +
+                        (if (homeSet == null) "tất cả" else homeSet.size.toString() + " app"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showHome = true }
+                        .padding(vertical = 12.dp)
+                )
+
+                Spacer(Modifier.height(8.dp))
+                Text("Thông báo", fontWeight = FontWeight.Bold)
+                Text(
+                    if (isNotifAccessEnabled(ctx)) "Đã cấp quyền đọc thông báo (bấm để xem lại)"
+                    else "Bấm để cấp quyền đọc thông báo (hiện số thông báo ở mỗi app)",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { openSystemSettings(ctx, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
+                        .padding(vertical = 12.dp)
+                )
+                Text(
+                    "Trợ năng: bật nếu kéo xuống chưa mở được thông báo",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { openSystemSettings(ctx, Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+                        .padding(vertical = 12.dp)
+                )
+
                 Spacer(Modifier.height(8.dp))
                 Text("Widget", fontWeight = FontWeight.Bold)
                 Text("Bo góc: " + ws.radius + "dp", fontSize = 13.sp)
@@ -651,6 +917,13 @@ fun SettingsDialog(
                     value = ws.radius / 40f,
                     onValueChange = { onWidgetStyle(ws.copy(radius = (it * 40f).toInt())) }
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ẩn tên trang trên thanh banner", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = ws.hideTitle,
+                        onCheckedChange = { onWidgetStyle(ws.copy(hideTitle = it)) }
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Nền trong suốt (chỉ giữ chữ)", modifier = Modifier.weight(1f))
                     Switch(
@@ -684,6 +957,7 @@ fun SettingsDialog(
                     Slider(value = wc.green, onValueChange = { onWidgetStyle(ws.copy(textColor = Color(wc.red, it, wc.blue).toArgb())) })
                     Slider(value = wc.blue, onValueChange = { onWidgetStyle(ws.copy(textColor = Color(wc.red, wc.green, it).toArgb())) })
                 }
+
                 Spacer(Modifier.height(8.dp))
                 Text("4 nút vòng tròn", fontWeight = FontWeight.Bold)
                 slots.forEachIndexed { i, s ->
@@ -715,6 +989,67 @@ fun SettingsDialog(
             onDismiss = { pick = -1 }
         )
     }
+    if (showHome) {
+        HomeAppsPicker(
+            apps = apps,
+            current = homeSet,
+            onChange = onHomeSet,
+            onDismiss = { showHome = false }
+        )
+    }
+}
+
+@Composable
+fun HomeAppsPicker(
+    apps: List<AppInfo>,
+    current: Set<String>?,
+    onChange: (Set<String>?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val allKeys = remember(apps) { apps.map { it.component.flattenToString() } }
+    var sel by remember { mutableStateOf(current ?: allKeys.toSet()) }
+
+    fun save() {
+        onChange(if (sel.size >= allKeys.size && allKeys.all { sel.contains(it) }) null else sel)
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            save()
+            onDismiss()
+        },
+        title = { Text("Ứng dụng trên Home") },
+        confirmButton = {
+            TextButton(onClick = {
+                save()
+                onDismiss()
+            }) { Text("Xong") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { sel = allKeys.toSet() }) { Text("Tất cả") }
+                TextButton(onClick = { sel = emptySet() }) { Text("Bỏ hết") }
+            }
+        },
+        text = {
+            LazyColumn(Modifier.height(420.dp)) {
+                itemsIndexed(apps) { _, a ->
+                    val k = a.component.flattenToString()
+                    val on = sel.contains(k)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { sel = if (on) sel - k else sel + k }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = on, onCheckedChange = { sel = if (on) sel - k else sel + k })
+                        Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    )
 }
 
 private class PickItem(val label: String, val onClick: () -> Unit)
