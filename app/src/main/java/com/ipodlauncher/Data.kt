@@ -122,6 +122,14 @@ data class BtnAction(val type: String, val arg: String = "", val label: String =
     }
 }
 
+data class WidgetStyle(
+    val radius: Int,
+    val transparent: Boolean,
+    val textColor: Int
+)
+
+data class WidgetItem(val id: Int, val heightDp: Int)
+
 data class ThemeState(
     val auto: Boolean,
     val forceDark: Boolean,
@@ -142,6 +150,35 @@ class Prefs(ctx: Context) {
         darkBase = sp.getInt("dark_base", 0xFF74747E.toInt()),
         lightBase = sp.getInt("light_base", 0xFFC4C7CE.toInt())
     )
+
+    fun widgetStyle(): WidgetStyle = WidgetStyle(
+        radius = sp.getInt("w_radius", 20),
+        transparent = sp.getBoolean("w_transp", false),
+        textColor = sp.getInt("w_color", 0xFFFFFFFF.toInt())
+    )
+
+    fun saveWidgetStyle(s: WidgetStyle) {
+        sp.edit()
+            .putInt("w_radius", s.radius)
+            .putBoolean("w_transp", s.transparent)
+            .putInt("w_color", s.textColor)
+            .apply()
+    }
+
+    fun widgets(): List<WidgetItem> {
+        val raw = sp.getString("widgets", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split(";").mapNotNull {
+            val p = it.split(":")
+            val id = p.getOrNull(0)?.toIntOrNull()
+            val h = p.getOrNull(1)?.toIntOrNull()
+            if (id != null && h != null) WidgetItem(id, h) else null
+        }
+    }
+
+    fun saveWidgets(l: List<WidgetItem>) {
+        sp.edit().putString("widgets", l.joinToString(";") { it.id.toString() + ":" + it.heightDp }).apply()
+    }
 
     fun saveTheme(t: ThemeState) {
         sp.edit()

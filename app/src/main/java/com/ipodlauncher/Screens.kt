@@ -77,7 +77,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 @Composable
-fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
+fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
     val ctx = LocalContext.current
     val view = LocalView.current
     var ts by remember { mutableStateOf(prefs.themeState()) }
@@ -90,6 +90,7 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
     val scope = rememberCoroutineScope()
     var showSettings by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
+    var wstyle by remember { mutableStateOf(prefs.widgetStyle()) }
 
     LaunchedEffect(dark) {
         val t = android.graphics.Color.TRANSPARENT
@@ -132,7 +133,7 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
         ) {
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
                 when (page) {
-                    0 -> PlaceholderPage("Widget panel\n(đợt 3)", pal)
+                    0 -> WidgetPage(pal, env, prefs, wstyle) { showSettings = true }
                     1 -> HomePage(
                         apps = apps,
                         pal = pal,
@@ -155,6 +156,11 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
             onTheme = { n ->
                 ts = n
                 prefs.saveTheme(n)
+            },
+            ws = wstyle,
+            onWidgetStyle = { n ->
+                wstyle = n
+                prefs.saveWidgetStyle(n)
             },
             buttons = buttons,
             apps = apps,
@@ -404,7 +410,8 @@ fun ScreenHeader(
     onQuery: (String) -> Unit = {},
     onSubmit: () -> Unit = {},
     onClose: () -> Unit = {},
-    focus: FocusRequester? = null
+    focus: FocusRequester? = null,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     Box(
         Modifier
@@ -458,6 +465,13 @@ fun ScreenHeader(
             }
         } else {
             Text(title, color = pal.screenFg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+        if (trailing != null) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 6.dp)
+            ) { trailing() }
         }
     }
 }
@@ -560,6 +574,8 @@ fun SettingsDialog(
     ts: ThemeState,
     dark: Boolean,
     onTheme: (ThemeState) -> Unit,
+    ws: WidgetStyle,
+    onWidgetStyle: (WidgetStyle) -> Unit,
     buttons: List<BtnAction>,
     apps: List<AppInfo>,
     onSetButton: (Int, BtnAction) -> Unit,
@@ -628,6 +644,46 @@ fun SettingsDialog(
                 Slider(value = c.red, onValueChange = { setBase(Color(it, c.green, c.blue).toArgb()) })
                 Slider(value = c.green, onValueChange = { setBase(Color(c.red, it, c.blue).toArgb()) })
                 Slider(value = c.blue, onValueChange = { setBase(Color(c.red, c.green, it).toArgb()) })
+                Spacer(Modifier.height(8.dp))
+                Text("Widget", fontWeight = FontWeight.Bold)
+                Text("Bo góc: " + ws.radius + "dp", fontSize = 13.sp)
+                Slider(
+                    value = ws.radius / 40f,
+                    onValueChange = { onWidgetStyle(ws.copy(radius = (it * 40f).toInt())) }
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Nền trong suốt (chỉ giữ chữ)", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = ws.transparent,
+                        onCheckedChange = { onWidgetStyle(ws.copy(transparent = it)) }
+                    )
+                }
+                if (ws.transparent) {
+                    Text("Màu chữ widget", fontSize = 13.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf(0xFFFFFFFF, 0xFF000000, 0xFFD0D0D8, 0xFF2F7FE8, 0xFFFFA726, 0xFF66BB6A).forEach { v ->
+                            val col = Color(v)
+                            val on = col.toArgb() == ws.textColor
+                            Box(
+                                Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(col)
+                                    .border(
+                                        if (on) 3.dp else 1.dp,
+                                        if (on) Color(0xFF2F7FE8) else Color.Gray,
+                                        CircleShape
+                                    )
+                                    .clickable { onWidgetStyle(ws.copy(textColor = col.toArgb())) }
+                            )
+                        }
+                    }
+                    val wc = Color(ws.textColor)
+                    Slider(value = wc.red, onValueChange = { onWidgetStyle(ws.copy(textColor = Color(it, wc.green, wc.blue).toArgb())) })
+                    Slider(value = wc.green, onValueChange = { onWidgetStyle(ws.copy(textColor = Color(wc.red, it, wc.blue).toArgb())) })
+                    Slider(value = wc.blue, onValueChange = { onWidgetStyle(ws.copy(textColor = Color(wc.red, wc.green, it).toArgb())) })
+                }
                 Spacer(Modifier.height(8.dp))
                 Text("4 nút vòng tròn", fontWeight = FontWeight.Bold)
                 slots.forEachIndexed { i, s ->
