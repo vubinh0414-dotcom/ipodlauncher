@@ -4,6 +4,7 @@ import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.LauncherApps
 import android.os.Process
 import android.os.VibrationEffect
@@ -41,7 +42,23 @@ fun centerRect(view: View): Rect {
     return Rect(w / 2f - 40f, h / 3f, w / 2f + 40f, h / 3f + 80f)
 }
 
+object Stats {
+    private var sp: SharedPreferences? = null
+
+    fun init(ctx: Context) {
+        if (sp == null) sp = ctx.applicationContext.getSharedPreferences("stats", Context.MODE_PRIVATE)
+    }
+
+    fun hit(key: String) {
+        val s = sp ?: return
+        s.edit().putInt(key, s.getInt(key, 0) + 1).apply()
+    }
+
+    fun count(key: String): Int = sp?.getInt(key, 0) ?: 0
+}
+
 fun launchComponent(ctx: Context, view: View, cn: ComponentName, r: Rect) {
+    Stats.hit(cn.flattenToString())
     val intent = Intent(Intent.ACTION_MAIN)
         .addCategory(Intent.CATEGORY_LAUNCHER)
         .setComponent(cn)
@@ -108,10 +125,20 @@ data class BtnAction(val type: String, val arg: String = "", val label: String =
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
-    var theme: Int
-        get() = sp.getInt("theme", 0xFFD9CCD6.toInt())
+    init {
+        Stats.init(ctx)
+    }
+
+    var base: Int
+        get() = sp.getInt("base", 0xFF74747E.toInt())
         set(v) {
-            sp.edit().putInt("theme", v).apply()
+            sp.edit().putInt("base", v).apply()
+        }
+
+    var dark: Boolean
+        get() = sp.getBoolean("dark", true)
+        set(v) {
+            sp.edit().putBoolean("dark", v).apply()
         }
 
     private val defaults = listOf(

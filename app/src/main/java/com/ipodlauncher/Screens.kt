@@ -1,9 +1,13 @@
 package com.ipodlauncher
 
 import android.content.ComponentName
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,8 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
@@ -60,19 +63,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-private val Highlight = Color(0xFF1B58C8)
-
 @Composable
 fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
     val ctx = LocalContext.current
     val view = LocalView.current
-    var themeInt by remember { mutableIntStateOf(prefs.theme) }
+    var baseInt by remember { mutableIntStateOf(prefs.base) }
+    var dark by remember { mutableStateOf(prefs.dark) }
     var buttons by remember { mutableStateOf(List(4) { prefs.button(it) }) }
-    val theme = Color(themeInt)
+    val pal = remember(baseInt, dark) { makePalette(Color(baseInt), dark) }
     val pager = rememberPagerState(initialPage = 1) { 3 }
     val scope = rememberCoroutineScope()
     var showSettings by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+
+    LaunchedEffect(dark) {
+        val t = android.graphics.Color.TRANSPARENT
+        (ctx as? ComponentActivity)?.enableEdgeToEdge(
+            statusBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
+            navigationBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t)
+        )
+    }
 
     BackHandler(enabled = pager.currentPage != 1 && !showSearch) {
         scope.launch { pager.animateScrollToPage(1) }
@@ -94,7 +104,7 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(theme)
+            .background(pal.bg)
     ) {
         Box(
             Modifier
@@ -103,22 +113,22 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
         ) {
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
                 when (page) {
-                    0 -> PlaceholderPage("Widget panel\n(đợt 3)", theme)
+                    0 -> PlaceholderPage("Widget panel\n(đợt 3)", pal)
                     1 -> HomePage(
                         apps = apps,
-                        theme = theme,
+                        pal = pal,
                         buttons = buttons,
                         onAction = { runAction(it) },
                         onSettings = { showSettings = true }
                     )
-                    else -> AllAppsPage(apps, theme) { showSettings = true }
+                    else -> AllAppsPage(apps, pal) { showSettings = true }
                 }
             }
         }
         if (showSearch) {
             SearchOverlay(
                 apps = apps,
-                theme = theme,
+                pal = pal,
                 onLaunch = { app, r -> launchApp(ctx, view, app, r) },
                 onClose = { showSearch = false }
             )
@@ -127,10 +137,13 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
 
     if (showSettings) {
         SettingsDialog(
-            themeInt = themeInt,
-            onTheme = {
-                themeInt = it
-                prefs.theme = it
+            baseInt = baseInt,
+            dark = dark,
+            onTheme = { b, d ->
+                baseInt = b
+                dark = d
+                prefs.base = b
+                prefs.dark = d
             },
             buttons = buttons,
             apps = apps,
@@ -144,17 +157,16 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
 }
 
 @Composable
-fun PlaceholderPage(text: String, theme: Color) {
-    val fg = if (theme.luminance() > 0.5f) Color(0xFF222222) else Color.White
+fun PlaceholderPage(text: String, pal: Palette) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text, color = fg, fontSize = 18.sp, textAlign = TextAlign.Center)
+        Text(text, color = pal.screenFg, fontSize = 18.sp, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
 fun HomePage(
     apps: List<AppInfo>,
-    theme: Color,
+    pal: Palette,
     buttons: List<BtnAction>,
     onAction: (BtnAction) -> Unit,
     onSettings: () -> Unit
@@ -164,11 +176,6 @@ fun HomePage(
     val haptics = remember { Haptics(ctx) }
     val state = rememberLazyListState()
     var selected by remember { mutableIntStateOf(0) }
-
-    val screenBg = lerp(theme, Color.White, 0.6f)
-    val screenFg = Color(0xFF1A1A1A)
-    val wheelColor = lerp(theme, Color.Black, 0.82f)
-    val glowColor = lerp(theme, Color.White, 0.55f)
 
     LaunchedEffect(selected) {
         val vis = state.layoutInfo.visibleItemsInfo
@@ -208,16 +215,18 @@ fun HomePage(
                 .fillMaxWidth()
                 .weight(1f)
                 .clip(RoundedCornerShape(14.dp))
-                .background(screenBg)
+                .background(pal.screen)
+                .border(1.dp, pal.screenFg.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
         ) {
             Column(Modifier.fillMaxSize()) {
-                ScreenHeader("Apps", screenFg, onSettings)
+                ScreenHeader("Apps", pal, onSettings)
                 AppList(
                     apps = apps,
                     selected = selected,
                     state = state,
-                    textColor = screenFg,
-                    highlight = Highlight,
+                    textColor = pal.screenFg,
+                    highlight = pal.highlight,
+                    highlightFg = pal.highlightFg,
                     onLaunch = { app, r -> launchApp(ctx, view, app, r) }
                 )
             }
@@ -225,10 +234,9 @@ fun HomePage(
         Spacer(Modifier.height(18.dp))
         ClickWheel(
             modifier = Modifier.fillMaxWidth(0.85f),
-            wheel = wheelColor,
-            centerColor = theme,
-            symbol = Color.White,
-            glow = glowColor,
+            wheel = pal.wheel,
+            center = pal.center,
+            labelColor = pal.label,
             labels = buttons.map { it.label },
             haptics = haptics,
             onStep = { move(it) },
@@ -244,27 +252,27 @@ fun HomePage(
 }
 
 @Composable
-fun AllAppsPage(apps: List<AppInfo>, theme: Color, onSettings: () -> Unit) {
+fun AllAppsPage(apps: List<AppInfo>, pal: Palette, onSettings: () -> Unit) {
     val ctx = LocalContext.current
     val view = LocalView.current
     val state = rememberLazyListState()
-    val screenBg = lerp(theme, Color.White, 0.6f)
-    val screenFg = Color(0xFF1A1A1A)
     Box(
         Modifier
             .fillMaxSize()
             .padding(16.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(screenBg)
+            .background(pal.screen)
+            .border(1.dp, pal.screenFg.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
     ) {
         Column(Modifier.fillMaxSize()) {
-            ScreenHeader("All Apps", screenFg, onSettings)
+            ScreenHeader("All Apps", pal, onSettings)
             AppList(
                 apps = apps,
                 selected = -1,
                 state = state,
-                textColor = screenFg,
-                highlight = Highlight,
+                textColor = pal.screenFg,
+                highlight = pal.highlight,
+                highlightFg = pal.highlightFg,
                 onLaunch = { app, r -> launchApp(ctx, view, app, r) }
             )
         }
@@ -272,18 +280,18 @@ fun AllAppsPage(apps: List<AppInfo>, theme: Color, onSettings: () -> Unit) {
 }
 
 @Composable
-fun ScreenHeader(title: String, fg: Color, onLongPress: () -> Unit) {
+fun ScreenHeader(title: String, pal: Palette, onLongPress: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
             .height(34.dp)
-            .background(fg.copy(alpha = 0.08f))
+            .background(pal.screenFg.copy(alpha = 0.08f))
             .pointerInput(Unit) {
                 detectTapGestures(onLongPress = { onLongPress() })
             },
         contentAlignment = Alignment.Center
     ) {
-        Text(title, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = pal.screenFg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -294,6 +302,7 @@ fun AppList(
     state: LazyListState,
     textColor: Color,
     highlight: Color,
+    highlightFg: Color,
     onLaunch: (AppInfo, Rect) -> Unit
 ) {
     LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
@@ -320,7 +329,7 @@ fun AppList(
                 Spacer(Modifier.width(12.dp))
                 Text(
                     app.label,
-                    color = if (sel) Color.White else textColor,
+                    color = if (sel) highlightFg else textColor,
                     fontSize = 17.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -346,43 +355,52 @@ private fun describe(a: BtnAction?): String {
 
 @Composable
 fun SettingsDialog(
-    themeInt: Int,
-    onTheme: (Int) -> Unit,
+    baseInt: Int,
+    dark: Boolean,
+    onTheme: (Int, Boolean) -> Unit,
     buttons: List<BtnAction>,
     apps: List<AppInfo>,
     onSetButton: (Int, BtnAction) -> Unit,
     onDismiss: () -> Unit
 ) {
     var pick by remember { mutableIntStateOf(-1) }
-    val c = Color(themeInt)
+    val c = Color(baseInt)
     val slots = listOf("Trên", "Trái", "Phải", "Dưới")
-    val presets = listOf(
-        0xFFD9CCD6, 0xFFE8E8EC, 0xFF1C1C24, 0xFFC62828,
-        0xFF2E5CB8, 0xFF2E7D32, 0xFF6A4FA3
-    )
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Xong") } },
         title = { Text("Cài đặt") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Màu theme", fontWeight = FontWeight.Bold)
+                Text("Theme có sẵn", fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    presets.forEach { p ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ThemePresets.forEach { p ->
+                        val on = p.base.toArgb() == baseInt && p.dark == dark
                         Box(
                             Modifier
-                                .size(30.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
-                                .background(Color(p))
-                                .clickable { onTheme(Color(p).toArgb()) }
+                                .background(p.base)
+                                .border(
+                                    if (on) 3.dp else 1.dp,
+                                    if (on) Color(0xFF1B58C8) else Color.Gray,
+                                    CircleShape
+                                )
+                                .clickable { onTheme(p.base.toArgb(), p.dark) }
                         )
                     }
                 }
-                Slider(value = c.red, onValueChange = { onTheme(Color(it, c.green, c.blue).toArgb()) })
-                Slider(value = c.green, onValueChange = { onTheme(Color(c.red, it, c.blue).toArgb()) })
-                Slider(value = c.blue, onValueChange = { onTheme(Color(c.red, c.green, it).toArgb()) })
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Nền tối", modifier = Modifier.weight(1f))
+                    Switch(checked = dark, onCheckedChange = { onTheme(baseInt, it) })
+                }
+                Text("Màu chủ đạo", fontWeight = FontWeight.Bold)
+                Slider(value = c.red, onValueChange = { onTheme(Color(it, c.green, c.blue).toArgb(), dark) })
+                Slider(value = c.green, onValueChange = { onTheme(Color(c.red, it, c.blue).toArgb(), dark) })
+                Slider(value = c.blue, onValueChange = { onTheme(Color(c.red, c.green, it).toArgb(), dark) })
+                Spacer(Modifier.height(8.dp))
                 Text("4 nút vòng tròn", fontWeight = FontWeight.Bold)
                 slots.forEachIndexed { i, s ->
                     Text(
@@ -479,12 +497,12 @@ fun ActionPicker(
         },
         text = {
             LazyColumn(Modifier.height(380.dp)) {
-                itemsIndexed(items) { _, it ->
+                itemsIndexed(items) { _, item ->
                     Text(
-                        it.label,
+                        item.label,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { it.onClick() }
+                            .clickable { item.onClick() }
                             .padding(vertical = 13.dp, horizontal = 4.dp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
