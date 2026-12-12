@@ -202,42 +202,28 @@ fun ClickWheel(
                 radius = big * 1.06f,
                 center = sc
             )
-            // mặt đĩa: dốc dần từ rìa ngoài (thấp) lên ĐỈNH ở chỗ tiếp xúc với nút giữa
-            drawCircle(color = wheel, radius = big, center = c)
-            val ringN = 14
-            val ringW = (big - cr) / ringN
-            val lightStart = Offset(c.x - big * 0.7f, c.y - big * 0.7f)
-            val lightEnd = Offset(c.x + big * 0.7f, c.y + big * 0.7f)
-            for (i in 0 until ringN) {
-                val t = (i + 0.5f) / ringN
-                val sl = t * t // dốc nhiều ở rìa ngoài, thoải dần về đỉnh
-                drawCircle(
-                    brush = Brush.linearGradient(
-                        0.00f to Color.White.copy(alpha = (if (light) 0.50f else 0.20f) * sl),
-                        0.45f to Color.White.copy(alpha = 0f),
-                        0.55f to Color.Black.copy(alpha = 0f),
-                        1.00f to Color.Black.copy(alpha = (if (light) 0.14f else 0.24f) * sl),
-                        start = lightStart,
-                        end = lightEnd
-                    ),
-                    radius = cr + t * (big - cr),
-                    center = c,
-                    style = Stroke(width = ringW + 1f)
-                )
-            }
-            // gờ đỉnh: vạch sáng mảnh ngay chỗ vành gặp nút giữa
+            // mặt đĩa (cấu trúc như bản 2f)
             drawCircle(
                 brush = Brush.linearGradient(
-                    0.00f to Color.White.copy(alpha = if (light) 0.95f else 0.30f),
-                    0.45f to Color.White.copy(alpha = 0f),
-                    0.55f to Color.Black.copy(alpha = 0f),
-                    1.00f to Color.Black.copy(alpha = if (light) 0.06f else 0.12f),
-                    start = lightStart,
-                    end = lightEnd
+                    colors = listOf(
+                        lerp(wheel, Color.White, 0.06f),
+                        wheel,
+                        lerp(wheel, Color.Black, if (light) 0.06f else 0.18f)
+                    ),
+                    start = Offset(c.x - big * 0.7f, c.y - big),
+                    end = Offset(c.x + big * 0.7f, c.y + big)
                 ),
-                radius = cr + 1.5.dp.toPx(),
-                center = c,
-                style = Stroke(width = 1.5.dp.toPx())
+                radius = big,
+                center = c
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.04f), Color.Transparent),
+                    center = Offset(c.x, c.y - big * 0.55f),
+                    radius = big * 0.8f
+                ),
+                radius = big,
+                center = c
             )
             // viền mảnh ở mép đĩa
             drawCircle(

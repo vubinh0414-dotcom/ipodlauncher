@@ -33,8 +33,8 @@ fun makePalette(base: Color, dark: Boolean): Palette =
             screenFg = Color(0xFFEDEDF0),
             highlight = Color(0xFF2F7FE8),
             highlightFg = Color.White,
-            wheel = lerp(base, Color.Black, 0.64f),
-            center = lerp(base, Color.Black, 0.70f),
+            wheel = lerp(base, Color.Black, 0.40f), // = màu thanh banner "Apps"
+            center = lerp(base, Color.Black, 0.57f), // = màu nền app list
             label = lerp(base, Color.White, 0.80f),
             shadow = 0.16f
         )
@@ -50,8 +50,8 @@ fun makePalette(base: Color, dark: Boolean): Palette =
             screenFg = Color(0xFF1A1A1A),
             highlight = Color(0xFF2A56B0),
             highlightFg = Color.White,
-            wheel = lerp(base, Color.White, 0.80f),
-            center = lerp(base, Color.White, 0.45f),
+            wheel = lerp(base, Color.White, 0.81f),
+            center = lerp(base, Color.White, 0.725f),
             label = lerp(base, Color.Black, 0.55f),
             shadow = 0.08f
         )
