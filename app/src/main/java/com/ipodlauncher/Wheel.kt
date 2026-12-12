@@ -185,37 +185,59 @@ fun ClickWheel(
                 nc.concat(mat)
             }
 
-            // thân đĩa
+            // đĩa nổi lên: bóng đổ mềm quanh mép
+            val sc = Offset(c.x, c.y + big * 0.04f)
             drawCircle(
                 brush = Brush.radialGradient(
+                    0.0f to Color.Transparent,
+                    0.84f to Color.Transparent,
+                    0.87f to Color.Black.copy(alpha = 0.55f),
+                    1.0f to Color.Transparent,
+                    center = sc,
+                    radius = big * 1.18f
+                ),
+                radius = big * 1.18f,
+                center = sc
+            )
+            // mặt đĩa
+            drawCircle(
+                brush = Brush.linearGradient(
                     colors = listOf(
-                        lerp(wheel, Color.White, 0.10f),
+                        lerp(wheel, Color.White, 0.16f),
                         wheel,
                         lerp(wheel, Color.Black, 0.35f)
                     ),
-                    center = c,
-                    radius = big
+                    start = Offset(c.x - big * 0.7f, c.y - big),
+                    end = Offset(c.x + big * 0.7f, c.y + big)
                 ),
                 radius = big,
                 center = c
             )
-            // ánh xám nhẹ phía trên
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
+                    colors = listOf(Color.White.copy(alpha = 0.08f), Color.Transparent),
                     center = Offset(c.x, c.y - big * 0.55f),
                     radius = big * 0.8f
                 ),
                 radius = big,
                 center = c
             )
+            // viền sáng mảnh ở mép đĩa
             drawCircle(
-                color = Color.White.copy(alpha = 0.14f),
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.55f),
+                        Color.White.copy(alpha = 0.06f),
+                        Color.White.copy(alpha = 0.22f)
+                    ),
+                    start = Offset(c.x - big, c.y - big),
+                    end = Offset(c.x + big, c.y + big)
+                ),
                 radius = big - 0.75.dp.toPx(),
                 center = c,
                 style = Stroke(width = 1.5.dp.toPx())
             )
-            // chỗ bị nhấn lõm tối đi
+            // chỗ bị nhấn lõm tối đi, phía đối diện kênh lên sáng hơn
             if (m > 0.01f) {
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -226,7 +248,6 @@ fun ClickWheel(
                     radius = big,
                     center = c
                 )
-                // phía đối diện kênh lên thì sáng hơn
                 drawCircle(
                     brush = Brush.linearGradient(
                         colors = listOf(
@@ -241,35 +262,43 @@ fun ClickWheel(
                     center = c
                 )
             }
-            // nút giữa (lõm xuống khi bấm)
+            // nút giữa LÕM xuống so với đĩa
             val dep = depth.value
-            val cr2 = cr * (1f - 0.05f * dep)
+            val cr2 = cr * (1f - 0.04f * dep)
+            // thành lõm: phía trên tối (bị che), phía dưới sáng (hứng sáng)
             drawCircle(
-                color = Color.Black.copy(alpha = 0.55f),
+                brush = Brush.linearGradient(
+                    colors = listOf(Color.Black.copy(alpha = 0.7f), Color.White.copy(alpha = 0.26f)),
+                    start = Offset(c.x, c.y - cr2),
+                    end = Offset(c.x, c.y + cr2)
+                ),
                 radius = cr2 + 1.5.dp.toPx(),
                 center = c
             )
+            // đáy lõm
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(lerp(center, Color.White, 0.12f), center),
-                    center = Offset(c.x - cr2 * 0.3f, c.y - cr2 * 0.4f),
-                    radius = cr2 * 1.5f
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        lerp(center, Color.Black, 0.30f + 0.20f * dep),
+                        lerp(center, Color.White, 0.05f)
+                    ),
+                    start = Offset(c.x, c.y - cr2),
+                    end = Offset(c.x, c.y + cr2)
                 ),
                 radius = cr2,
                 center = c
             )
-            if (dep > 0.01f) {
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.28f * dep),
-                    radius = cr2,
-                    center = c
-                )
-            }
+            // bóng đổ bên trong: mép trên tối hơn
             drawCircle(
-                color = Color.White.copy(alpha = 0.12f),
+                brush = Brush.radialGradient(
+                    0.0f to Color.Transparent,
+                    0.6f to Color.Transparent,
+                    1.0f to Color.Black.copy(alpha = 0.40f + 0.15f * dep),
+                    center = Offset(c.x, c.y + cr2 * 0.5f),
+                    radius = cr2 * 1.3f
+                ),
                 radius = cr2,
-                center = c,
-                style = Stroke(width = 1.dp.toPx())
+                center = c
             )
 
             // nhãn chữ, vẽ cùng phép biến đổi nên nghiêng theo đĩa

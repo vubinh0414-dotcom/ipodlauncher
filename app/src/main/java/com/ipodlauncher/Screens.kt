@@ -31,6 +31,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Slider
@@ -48,15 +51,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,7 +86,7 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
     val pager = rememberPagerState(initialPage = 1) { 3 }
     val scope = rememberCoroutineScope()
     var showSettings by remember { mutableStateOf(false) }
-    var showSearch by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
 
     LaunchedEffect(dark) {
         val t = android.graphics.Color.TRANSPARENT
@@ -84,14 +96,18 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
         )
     }
 
-    BackHandler(enabled = pager.currentPage != 1 && !showSearch) {
+    BackHandler(enabled = pager.currentPage != 1 && !searching) {
         scope.launch { pager.animateScrollToPage(1) }
     }
+    BackHandler(enabled = searching) { searching = false }
 
     fun runAction(a: BtnAction) {
         when (a.type) {
             "settings" -> showSettings = true
-            "search" -> showSearch = true
+            "search" -> {
+                searching = true
+                scope.launch { if (pager.currentPage != 1) pager.animateScrollToPage(1) }
+            }
             "page" -> scope.launch { pager.animateScrollToPage(a.arg.toIntOrNull() ?: 1) }
             "app" -> ComponentName.unflattenFromString(a.arg)?.let {
                 launchComponent(ctx, view, it, centerRect(view))
@@ -104,7 +120,7 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(pal.bg)
+            .background(Brush.verticalGradient(listOf(pal.bgTop, pal.bg)))
     ) {
         Box(
             Modifier
@@ -118,20 +134,14 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs) {
                         apps = apps,
                         pal = pal,
                         buttons = buttons,
+                        searching = searching,
+                        onSearching = { searching = it },
                         onAction = { runAction(it) },
                         onSettings = { showSettings = true }
                     )
                     else -> AllAppsPage(apps, pal) { showSettings = true }
                 }
             }
-        }
-        if (showSearch) {
-            SearchOverlay(
-                apps = apps,
-                pal = pal,
-                onLaunch = { app, r -> launchApp(ctx, view, app, r) },
-                onClose = { showSearch = false }
-            )
         }
     }
 
@@ -168,15 +178,47 @@ fun HomePage(
     apps: List<AppInfo>,
     pal: Palette,
     buttons: List<BtnAction>,
+    searching: Boolean,
+    onSearching: (Boolean) -> Unit,
     onAction: (BtnAction) -> Unit,
     onSettings: () -> Unit
 ) {
     val ctx = LocalContext.current
     val view = LocalView.current
+    val focusManager = LocalFocusManager.current
     val haptics = remember { Haptics(ctx) }
     val state = rememberLazyListState()
+    val focus = remember { FocusRequester() }
     var selected by remember { mutableIntStateOf(0) }
+    var query by remember { mutableStateOf("") }
 
+    val shown = remember(apps, query, searching) {
+        when {
+            !searching -> apps
+            query.isBlank() ->
+                apps.sortedByDescending { Stats.count(it.component.flattenToString()) }.take(10)
+            else -> apps.filter { it.label.contains(query, ignoreCase = true) }
+        }
+    }
+    val footer: String? =
+        if (searching && query.isNotBlank()) "Tìm \"" + query + "\" trên Google" else null
+    val maxIndex = shown.size - 1 + (if (footer != null) 1 else 0)
+
+    LaunchedEffect(searching) {
+        if (searching) {
+            try {
+                focus.requestFocus()
+            } catch (_: Exception) {
+            }
+        } else {
+            query = ""
+            focusManager.clearFocus()
+        }
+    }
+    LaunchedEffect(query, searching) {
+        selected = 0
+        state.scrollToItem(0)
+    }
     LaunchedEffect(selected) {
         val vis = state.layoutInfo.visibleItemsInfo
         if (vis.isNotEmpty()) {
@@ -191,8 +233,28 @@ fun HomePage(
     }
 
     fun move(delta: Int) {
-        if (apps.isEmpty()) return
-        selected = (selected + delta).coerceIn(0, apps.lastIndex)
+        if (maxIndex < 0) return
+        selected = (selected + delta).coerceIn(0, maxIndex)
+    }
+
+    fun doGoogle() {
+        if (query.isNotBlank()) {
+            webSearch(ctx, query)
+            onSearching(false)
+        }
+    }
+
+    fun launchShown(app: AppInfo, r: Rect) {
+        launchApp(ctx, view, app, r)
+        if (searching) onSearching(false)
+    }
+
+    fun center() {
+        if (selected < shown.size) {
+            launchShown(shown[selected], centerRect(view))
+        } else if (footer != null) {
+            doGoogle()
+        }
     }
 
     fun handleButton(i: Int) {
@@ -210,28 +272,38 @@ fun HomePage(
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            Modifier
+        ScreenFrame(
+            pal = pal,
+            modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(pal.screen)
-                .border(1.dp, pal.screenFg.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-        ) {
-            Column(Modifier.fillMaxSize()) {
-                ScreenHeader("Apps", pal, onSettings)
-                AppList(
-                    apps = apps,
-                    selected = selected,
-                    state = state,
-                    textColor = pal.screenFg,
-                    highlight = pal.highlight,
-                    highlightFg = pal.highlightFg,
-                    onLaunch = { app, r -> launchApp(ctx, view, app, r) }
+                .weight(1f),
+            header = {
+                ScreenHeader(
+                    title = "Apps",
+                    pal = pal,
+                    onLongPress = onSettings,
+                    searching = searching,
+                    query = query,
+                    onQuery = { query = it },
+                    onSubmit = { doGoogle() },
+                    onClose = { onSearching(false) },
+                    focus = focus
                 )
             }
+        ) {
+            AppList(
+                apps = shown,
+                selected = selected,
+                state = state,
+                textColor = pal.screenFg,
+                highlight = pal.highlight,
+                highlightFg = pal.highlightFg,
+                footer = footer,
+                onFooter = { doGoogle() },
+                onLaunch = { app, r -> launchShown(app, r) }
+            )
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(22.dp))
         ClickWheel(
             modifier = Modifier.fillMaxWidth(0.85f),
             wheel = pal.wheel,
@@ -241,13 +313,9 @@ fun HomePage(
             haptics = haptics,
             onStep = { move(it) },
             onButton = { handleButton(it) },
-            onCenter = {
-                apps.getOrNull(selected)?.let { app ->
-                    launchApp(ctx, view, app, centerRect(view))
-                }
-            }
+            onCenter = { center() }
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
     }
 }
 
@@ -256,42 +324,135 @@ fun AllAppsPage(apps: List<AppInfo>, pal: Palette, onSettings: () -> Unit) {
     val ctx = LocalContext.current
     val view = LocalView.current
     val state = rememberLazyListState()
-    Box(
-        Modifier
+    ScreenFrame(
+        pal = pal,
+        modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(pal.screen)
-            .border(1.dp, pal.screenFg.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .padding(16.dp),
+        header = { ScreenHeader(title = "All Apps", pal = pal, onLongPress = onSettings) }
     ) {
-        Column(Modifier.fillMaxSize()) {
-            ScreenHeader("All Apps", pal, onSettings)
-            AppList(
-                apps = apps,
-                selected = -1,
-                state = state,
-                textColor = pal.screenFg,
-                highlight = pal.highlight,
-                highlightFg = pal.highlightFg,
-                onLaunch = { app, r -> launchApp(ctx, view, app, r) }
+        AppList(
+            apps = apps,
+            selected = -1,
+            state = state,
+            textColor = pal.screenFg,
+            highlight = pal.highlight,
+            highlightFg = pal.highlightFg,
+            onLaunch = { app, r -> launchApp(ctx, view, app, r) }
+        )
+    }
+}
+
+/** Khung màn hình: nổi lên so với nền, thanh tiêu đề nổi lên so với list. */
+@Composable
+fun ScreenFrame(
+    pal: Palette,
+    modifier: Modifier,
+    header: @Composable () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier
+            .shadow(14.dp, shape)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(pal.screenTop, pal.screenBottom)))
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.04f))
+                ),
+                shape
+            )
+    ) {
+        header()
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color.Black.copy(alpha = 0.45f))
+        )
+        Box(Modifier.fillMaxSize()) {
+            content()
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.32f), Color.Transparent)
+                        )
+                    )
             )
         }
     }
 }
 
 @Composable
-fun ScreenHeader(title: String, pal: Palette, onLongPress: () -> Unit) {
+fun ScreenHeader(
+    title: String,
+    pal: Palette,
+    onLongPress: () -> Unit,
+    searching: Boolean = false,
+    query: String = "",
+    onQuery: (String) -> Unit = {},
+    onSubmit: () -> Unit = {},
+    onClose: () -> Unit = {},
+    focus: FocusRequester? = null
+) {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(34.dp)
-            .background(pal.screenFg.copy(alpha = 0.08f))
-            .pointerInput(Unit) {
-                detectTapGestures(onLongPress = { onLongPress() })
+            .height(40.dp)
+            .background(Brush.verticalGradient(listOf(pal.headerTop, pal.headerBottom)))
+            .pointerInput(searching) {
+                if (!searching) detectTapGestures(onLongPress = { onLongPress() })
             },
         contentAlignment = Alignment.Center
     ) {
-        Text(title, color = pal.screenFg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        if (searching) {
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    singleLine = true,
+                    textStyle = TextStyle(color = pal.screenFg, fontSize = 16.sp),
+                    cursorBrush = SolidColor(pal.screenFg),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    "Tìm app hoặc Google…",
+                                    color = pal.screenFg.copy(alpha = 0.5f),
+                                    fontSize = 16.sp
+                                )
+                            }
+                            inner()
+                        }
+                    }
+                )
+                Text(
+                    "✕",
+                    color = pal.screenFg.copy(alpha = 0.8f),
+                    fontSize = 16.sp,
+                    modifier = Modifier
+                        .clickable { onClose() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        } else {
+            Text(title, color = pal.screenFg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
@@ -303,8 +464,11 @@ fun AppList(
     textColor: Color,
     highlight: Color,
     highlightFg: Color,
+    footer: String? = null,
+    onFooter: () -> Unit = {},
     onLaunch: (AppInfo, Rect) -> Unit
 ) {
+    val hlBrush = Brush.verticalGradient(listOf(lerp(highlight, Color.White, 0.18f), highlight))
     LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
         itemsIndexed(apps, key = { _, a -> a.component.flattenToString() }) { i, app ->
             var bounds by remember { mutableStateOf(Rect.Zero) }
@@ -313,7 +477,7 @@ fun AppList(
                 Modifier
                     .fillMaxWidth()
                     .height(44.dp)
-                    .background(if (sel) highlight else Color.Transparent)
+                    .then(if (sel) Modifier.background(hlBrush) else Modifier)
                     .onGloballyPositioned { bounds = it.boundsInWindow() }
                     .clickable { onLaunch(app, bounds) }
                     .padding(horizontal = 12.dp),
@@ -334,6 +498,38 @@ fun AppList(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+        if (footer != null) {
+            item(key = "footer") {
+                val sel = selected == apps.size
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .then(if (sel) Modifier.background(hlBrush) else Modifier)
+                        .clickable { onFooter() }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background((if (sel) highlightFg else textColor).copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("G", color = if (sel) highlightFg else textColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        footer,
+                        color = if (sel) highlightFg else textColor,
+                        fontSize = 17.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

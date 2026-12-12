@@ -5,8 +5,12 @@ import androidx.compose.ui.graphics.lerp
 
 data class Palette(
     val dark: Boolean,
+    val bgTop: Color,
     val bg: Color,
-    val screen: Color,
+    val screenTop: Color,
+    val screenBottom: Color,
+    val headerTop: Color,
+    val headerBottom: Color,
     val screenFg: Color,
     val highlight: Color,
     val highlightFg: Color,
@@ -19,25 +23,33 @@ fun makePalette(base: Color, dark: Boolean): Palette =
     if (dark) {
         Palette(
             dark = true,
-            bg = lerp(base, Color.Black, 0.84f),
-            screen = lerp(base, Color.Black, 0.70f),
+            bgTop = lerp(base, Color.Black, 0.50f),
+            bg = lerp(base, Color.Black, 0.76f),
+            screenTop = lerp(base, Color.Black, 0.68f),
+            screenBottom = lerp(base, Color.Black, 0.88f),
+            headerTop = lerp(base, Color.Black, 0.48f),
+            headerBottom = lerp(base, Color.Black, 0.68f),
             screenFg = Color(0xFFEDEDF0),
-            highlight = lerp(base, Color.White, 0.20f),
+            highlight = lerp(base, Color.White, 0.22f),
             highlightFg = Color.White,
-            wheel = lerp(base, Color.Black, 0.62f),
-            center = lerp(base, Color.Black, 0.80f),
-            label = lerp(base, Color.White, 0.78f)
+            wheel = lerp(base, Color.Black, 0.90f),
+            center = lerp(base, Color.Black, 0.38f),
+            label = lerp(base, Color.White, 0.80f)
         )
     } else {
         Palette(
             dark = false,
+            bgTop = lerp(base, Color.White, 0.35f),
             bg = base,
-            screen = lerp(base, Color.White, 0.6f),
+            screenTop = lerp(base, Color.White, 0.88f),
+            screenBottom = lerp(base, Color.White, 0.55f),
+            headerTop = lerp(base, Color.White, 0.95f),
+            headerBottom = lerp(base, Color.White, 0.65f),
             screenFg = Color(0xFF1A1A1A),
             highlight = Color(0xFF1B58C8),
             highlightFg = Color.White,
-            wheel = lerp(base, Color.Black, 0.82f),
-            center = base,
+            wheel = lerp(base, Color.Black, 0.88f),
+            center = lerp(base, Color.White, 0.10f),
             label = Color.White
         )
     }
