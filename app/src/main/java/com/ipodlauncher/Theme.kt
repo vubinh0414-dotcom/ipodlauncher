@@ -34,7 +34,7 @@ fun makePalette(base: Color, dark: Boolean): Palette =
             highlight = Color(0xFF2F7FE8),
             highlightFg = Color.White,
             wheel = lerp(base, Color.Black, 0.64f),
-            center = lerp(base, Color.Black, 0.80f),
+            center = lerp(base, Color.Black, 0.70f),
             label = lerp(base, Color.White, 0.80f),
             shadow = 0.16f
         )

@@ -202,42 +202,42 @@ fun ClickWheel(
                 radius = big * 1.06f,
                 center = sc
             )
-            // mặt đĩa
-            // dạng vòm: rìa trong và rìa ngoài thấp (hơi tối), giữa vành cao (hơi sáng)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.0f to lerp(wheel, Color.Black, 0.10f),
-                    0.36f to lerp(wheel, Color.Black, 0.10f),
-                    0.68f to lerp(wheel, Color.White, if (light) 0.50f else 0.10f),
-                    1.0f to lerp(wheel, Color.Black, if (light) 0.07f else 0.14f),
+            // mặt đĩa: dốc dần từ rìa ngoài (thấp) lên ĐỈNH ở chỗ tiếp xúc với nút giữa
+            drawCircle(color = wheel, radius = big, center = c)
+            val ringN = 14
+            val ringW = (big - cr) / ringN
+            val lightStart = Offset(c.x - big * 0.7f, c.y - big * 0.7f)
+            val lightEnd = Offset(c.x + big * 0.7f, c.y + big * 0.7f)
+            for (i in 0 until ringN) {
+                val t = (i + 0.5f) / ringN
+                val sl = t * t // dốc nhiều ở rìa ngoài, thoải dần về đỉnh
+                drawCircle(
+                    brush = Brush.linearGradient(
+                        0.00f to Color.White.copy(alpha = (if (light) 0.50f else 0.20f) * sl),
+                        0.45f to Color.White.copy(alpha = 0f),
+                        0.55f to Color.Black.copy(alpha = 0f),
+                        1.00f to Color.Black.copy(alpha = (if (light) 0.14f else 0.24f) * sl),
+                        start = lightStart,
+                        end = lightEnd
+                    ),
+                    radius = cr + t * (big - cr),
                     center = c,
-                    radius = big
-                ),
-                radius = big,
-                center = c
-            )
-            // ánh sáng nhẹ từ góc trên trái
+                    style = Stroke(width = ringW + 1f)
+                )
+            }
+            // gờ đỉnh: vạch sáng mảnh ngay chỗ vành gặp nút giữa
             drawCircle(
                 brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.05f),
-                        Color.Transparent,
-                        Color.Black.copy(alpha = 0.06f)
-                    ),
-                    start = Offset(c.x - big * 0.7f, c.y - big),
-                    end = Offset(c.x + big * 0.7f, c.y + big)
+                    0.00f to Color.White.copy(alpha = if (light) 0.95f else 0.30f),
+                    0.45f to Color.White.copy(alpha = 0f),
+                    0.55f to Color.Black.copy(alpha = 0f),
+                    1.00f to Color.Black.copy(alpha = if (light) 0.06f else 0.12f),
+                    start = lightStart,
+                    end = lightEnd
                 ),
-                radius = big,
-                center = c
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.04f), Color.Transparent),
-                    center = Offset(c.x, c.y - big * 0.55f),
-                    radius = big * 0.8f
-                ),
-                radius = big,
-                center = c
+                radius = cr + 1.5.dp.toPx(),
+                center = c,
+                style = Stroke(width = 1.5.dp.toPx())
             )
             // viền mảnh ở mép đĩa
             drawCircle(
@@ -300,8 +300,8 @@ fun ClickWheel(
             drawCircle(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = if (light) 0.16f else 0.26f),
-                        Color.White.copy(alpha = if (light) 0.80f else 0.12f)
+                        Color.Black.copy(alpha = if (light) 0.16f else 0.34f),
+                        Color.White.copy(alpha = if (light) 0.80f else 0.20f)
                     ),
                     start = Offset(c.x, c.y - cr2),
                     end = Offset(c.x, c.y + cr2)
@@ -313,7 +313,7 @@ fun ClickWheel(
             drawCircle(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        lerp(center, Color.Black, (if (light) 0.06f else 0.16f) + 0.15f * dep),
+                        lerp(center, Color.Black, (if (light) 0.04f else 0.06f) + 0.12f * dep),
                         lerp(center, Color.White, 0.04f)
                     ),
                     start = Offset(c.x, c.y - cr2),
@@ -327,7 +327,7 @@ fun ClickWheel(
                 brush = Brush.radialGradient(
                     0.0f to Color.Transparent,
                     0.6f to Color.Transparent,
-                    1.0f to Color.Black.copy(alpha = (if (light) 0.07f else 0.14f) + 0.12f * dep),
+                    1.0f to Color.Black.copy(alpha = (if (light) 0.07f else 0.10f) + 0.10f * dep),
                     center = Offset(c.x, c.y + cr2 * 0.5f),
                     radius = cr2 * 1.3f
                 ),
