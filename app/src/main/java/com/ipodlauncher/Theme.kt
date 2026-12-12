@@ -33,8 +33,8 @@ fun makePalette(base: Color, dark: Boolean): Palette =
             screenFg = Color(0xFFEDEDF0),
             highlight = Color(0xFF2F7FE8),
             highlightFg = Color.White,
-            wheel = lerp(base, Color.Black, 0.74f),
-            center = base,
+            wheel = lerp(base, Color.Black, 0.64f),
+            center = lerp(base, Color.Black, 0.80f),
             label = lerp(base, Color.White, 0.80f),
             shadow = 0.16f
         )
@@ -51,7 +51,7 @@ fun makePalette(base: Color, dark: Boolean): Palette =
             highlight = Color(0xFF2A56B0),
             highlightFg = Color.White,
             wheel = lerp(base, Color.White, 0.80f),
-            center = lerp(base, Color.White, 0.55f),
+            center = lerp(base, Color.White, 0.45f),
             label = lerp(base, Color.Black, 0.55f),
             shadow = 0.08f
         )

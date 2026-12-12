@@ -40,7 +40,7 @@ import kotlin.math.sin
 
 private const val STEP_DEG = 18f
 private const val CENTER_FRAC = 0.36f
-private const val MAX_TILT = 0.15f // radian ~8.5 độ khi nhấn sát mép
+private const val MAX_TILT = 0.052f // radian ~3 độ khi nhấn sát mép
 
 @Composable
 fun ClickWheel(
@@ -203,12 +203,26 @@ fun ClickWheel(
                 center = sc
             )
             // mặt đĩa
+            // dạng vòm: rìa trong và rìa ngoài thấp (hơi tối), giữa vành cao (hơi sáng)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to lerp(wheel, Color.Black, 0.10f),
+                    0.36f to lerp(wheel, Color.Black, 0.10f),
+                    0.68f to lerp(wheel, Color.White, if (light) 0.50f else 0.10f),
+                    1.0f to lerp(wheel, Color.Black, if (light) 0.07f else 0.14f),
+                    center = c,
+                    radius = big
+                ),
+                radius = big,
+                center = c
+            )
+            // ánh sáng nhẹ từ góc trên trái
             drawCircle(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        lerp(wheel, Color.White, 0.06f),
-                        wheel,
-                        lerp(wheel, Color.Black, if (light) 0.06f else 0.18f)
+                        Color.White.copy(alpha = 0.05f),
+                        Color.Transparent,
+                        Color.Black.copy(alpha = 0.06f)
                     ),
                     start = Offset(c.x - big * 0.7f, c.y - big),
                     end = Offset(c.x + big * 0.7f, c.y + big)
@@ -286,21 +300,21 @@ fun ClickWheel(
             drawCircle(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = if (light) 0.22f else 0.45f),
-                        Color.White.copy(alpha = if (light) 0.95f else 0.26f)
+                        Color.Black.copy(alpha = if (light) 0.16f else 0.26f),
+                        Color.White.copy(alpha = if (light) 0.80f else 0.12f)
                     ),
                     start = Offset(c.x, c.y - cr2),
                     end = Offset(c.x, c.y + cr2)
                 ),
-                radius = cr2 + 1.5.dp.toPx(),
+                radius = cr2 + 1.dp.toPx(),
                 center = c
             )
             // đáy lõm
             drawCircle(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        lerp(center, Color.Black, (if (light) 0.10f else 0.30f) + 0.20f * dep),
-                        lerp(center, Color.White, 0.05f)
+                        lerp(center, Color.Black, (if (light) 0.06f else 0.16f) + 0.15f * dep),
+                        lerp(center, Color.White, 0.04f)
                     ),
                     start = Offset(c.x, c.y - cr2),
                     end = Offset(c.x, c.y + cr2)
@@ -313,7 +327,7 @@ fun ClickWheel(
                 brush = Brush.radialGradient(
                     0.0f to Color.Transparent,
                     0.6f to Color.Transparent,
-                    1.0f to Color.Black.copy(alpha = (if (light) 0.16f else 0.40f) + 0.15f * dep),
+                    1.0f to Color.Black.copy(alpha = (if (light) 0.07f else 0.14f) + 0.12f * dep),
                     center = Offset(c.x, c.y + cr2 * 0.5f),
                     radius = cr2 * 1.3f
                 ),
