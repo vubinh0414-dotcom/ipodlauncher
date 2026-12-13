@@ -1,0 +1,223 @@
+package com.ipodlauncher
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class FolderData(val id: String, val name: String, val apps: List<String>)
+
+/** order: "a:<appKey>" hoặc "f:<folderId>" theo thứ tự người dùng sắp xếp. */
+data class Layout(val order: List<String>, val folders: List<FolderData>)
+
+fun defaultLayout(apps: List<AppInfo>) = Layout(apps.map { "a:" + it.key }, emptyList())
+
+fun Layout.folderKeys(): Set<String> = folders.flatMap { it.apps }.toSet()
+
+fun Layout.homeKeys(): Set<String> =
+    order.filter { it.startsWith("a:") }.map { it.substring(2) }.toSet() + folderKeys()
+
+fun Layout.addApp(key: String): Layout =
+    if (homeKeys().contains(key)) this else copy(order = order + ("a:" + key))
+
+fun Layout.removeApp(key: String): Layout =
+    Layout(order.filter { it != "a:" + key }, folders.map { it.copy(apps = it.apps - key) })
+
+fun Layout.move(token: String, delta: Int): Layout {
+    val i = order.indexOf(token)
+    if (i < 0) return this
+    val j = (i + delta).coerceIn(0, order.lastIndex)
+    if (i == j) return this
+    val l = order.toMutableList()
+    l.removeAt(i)
+    l.add(j, token)
+    return copy(order = l)
+}
+
+fun Layout.newFolder(name: String, key: String): Layout {
+    val id = System.currentTimeMillis().toString()
+    val idx = order.indexOf("a:" + key)
+    val l = order.filter { it != "a:" + key }.toMutableList()
+    l.add(if (idx < 0) l.size else idx.coerceAtMost(l.size), "f:" + id)
+    val fs = folders.map { it.copy(apps = it.apps - key) } + FolderData(id, name, listOf(key))
+    return Layout(l, fs)
+}
+
+fun Layout.addToFolder(folderId: String, key: String): Layout {
+    val fs = folders.map { f ->
+        if (f.id == folderId) f.copy(apps = (f.apps - key) + key) else f.copy(apps = f.apps - key)
+    }
+    return Layout(order.filter { it != "a:" + key }, fs)
+}
+
+fun Layout.outOfFolder(folderId: String, key: String): Layout {
+    val fs = folders.map { f -> if (f.id == folderId) f.copy(apps = f.apps - key) else f }
+    val l = order.toMutableList()
+    val i = l.indexOf("f:" + folderId)
+    l.add(if (i < 0) l.size else i + 1, "a:" + key)
+    return Layout(l, fs)
+}
+
+fun Layout.renameFolder(folderId: String, name: String): Layout =
+    copy(folders = folders.map { if (it.id == folderId) it.copy(name = name) else it })
+
+fun Layout.deleteFolder(folderId: String): Layout {
+    val f = folders.firstOrNull { it.id == folderId } ?: return this
+    val l = ArrayList<String>()
+    for (t in order) {
+        if (t == "f:" + folderId) f.apps.forEach { l.add("a:" + it) } else l.add(t)
+    }
+    return Layout(l, folders.filter { it.id != folderId })
+}
+
+fun Layout.toJson(): String {
+    val o = JSONObject()
+    o.put("order", JSONArray(order))
+    val fo = JSONArray()
+    for (f in folders) {
+        fo.put(
+            JSONObject()
+                .put("id", f.id)
+                .put("name", f.name)
+                .put("apps", JSONArray(f.apps))
+        )
+    }
+    o.put("folders", fo)
+    return o.toString()
+}
+
+fun layoutFromJson(s: String?): Layout? {
+    if (s == null) return null
+    return try {
+        val o = JSONObject(s)
+        val oa = o.getJSONArray("order")
+        val order = (0 until oa.length()).map { oa.getString(it) }
+        val fa = o.getJSONArray("folders")
+        val folders = (0 until fa.length()).map { i ->
+            val fo = fa.getJSONObject(i)
+            val aa = fo.getJSONArray("apps")
+            FolderData(
+                fo.getString("id"),
+                fo.getString("name"),
+                (0 until aa.length()).map { aa.getString(it) }
+            )
+        }
+        Layout(order, folders)
+    } catch (e: Exception) {
+        null
+    }
+}
+
+// ---------- mục hiển thị ----------
+
+sealed class ListEntry
+class AppEntry(val app: AppInfo) : ListEntry()
+class FolderEntry(val id: String, val name: String, val apps: List<AppInfo>) : ListEntry()
+
+fun entriesHome(apps: List<AppInfo>, layout: Layout?): List<ListEntry> {
+    if (layout == null) return apps.map { AppEntry(it) }
+    val byKey = apps.associateBy { it.key }
+    val folderMap = layout.folders.associateBy { it.id }
+    val inFolder = layout.folderKeys()
+    val out = ArrayList<ListEntry>()
+    for (t in layout.order) {
+        if (t.startsWith("a:")) {
+            val k = t.substring(2)
+            if (!inFolder.contains(k)) byKey[k]?.let { out.add(AppEntry(it)) }
+        } else if (t.startsWith("f:")) {
+            folderMap[t.substring(2)]?.let { f ->
+                out.add(FolderEntry(f.id, f.name, f.apps.mapNotNull { byKey[it] }))
+            }
+        }
+    }
+    return out
+}
+
+/** All Apps: luôn theo ABC; thư mục xen vào theo tên. */
+fun entriesAll(apps: List<AppInfo>, layout: Layout?): List<ListEntry> {
+    if (layout == null || layout.folders.isEmpty()) return apps.map { AppEntry(it) }
+    val byKey = apps.associateBy { it.key }
+    val inFolder = layout.folderKeys()
+    val list = ArrayList<Pair<String, ListEntry>>()
+    for (a in apps) {
+        if (!inFolder.contains(a.key)) list.add(Pair(a.label.lowercase(), AppEntry(a)))
+    }
+    for (f in layout.folders) {
+        list.add(Pair(f.name.lowercase(), FolderEntry(f.id, f.name, f.apps.mapNotNull { byKey[it] })))
+    }
+    return list.sortedBy { it.first }.map { it.second }
+}
+
+fun latestNotif(e: ListEntry, notifs: Map<String, List<NotifItem>>): Long = when (e) {
+    is AppEntry -> notifs[e.app.component.packageName]?.firstOrNull()?.time ?: -1L
+    is FolderEntry -> e.apps.maxOfOrNull { notifs[it.component.packageName]?.firstOrNull()?.time ?: -1L } ?: -1L
+}
+
+/** Chỉ dùng cho Home: mục có thông báo nổi lên đầu, thông báo mới nhất ở trên cùng. */
+fun floatNotified(entries: List<ListEntry>, notifs: Map<String, List<NotifItem>>): List<ListEntry> {
+    val withN = entries.filter { latestNotif(it, notifs) >= 0L }
+        .sortedByDescending { latestNotif(it, notifs) }
+    val rest = entries.filter { latestNotif(it, notifs) < 0L }
+    return withN + rest
+}
+
+sealed class DItem {
+    abstract val key: String
+    abstract val depth: Int
+}
+
+class DApp(val app: AppInfo, val folderId: String?, override val depth: Int) : DItem() {
+    val expandKey: String = "a:" + app.key + "|" + (folderId ?: "")
+    override val key: String = expandKey
+}
+
+class DFolder(val id: String, val name: String, val apps: List<AppInfo>) : DItem() {
+    override val depth: Int = 0
+    val expandKey: String = "f:" + id
+    override val key: String = expandKey
+}
+
+class DBand(
+    val app: AppInfo,
+    val list: List<NotifItem>,
+    val folderId: String?,
+    override val depth: Int
+) : DItem() {
+    override val key: String = "n:" + app.key + "|" + (folderId ?: "")
+}
+
+fun folderNotifCount(f: DFolder, notifs: Map<String, List<NotifItem>>): Int =
+    f.apps.sumOf { notifs[it.component.packageName]?.size ?: 0 }
+
+fun buildDisplay(
+    entries: List<ListEntry>,
+    expanded: Set<String>,
+    notifs: Map<String, List<NotifItem>>
+): List<DItem> {
+    val out = ArrayList<DItem>()
+    for (e in entries) {
+        when (e) {
+            is AppEntry -> {
+                val d = DApp(e.app, null, 0)
+                out.add(d)
+                val l = notifs[e.app.component.packageName]
+                if (!l.isNullOrEmpty() && expanded.contains(d.expandKey)) {
+                    out.add(DBand(e.app, l, null, 1))
+                }
+            }
+            is FolderEntry -> {
+                val f = DFolder(e.id, e.name, e.apps)
+                out.add(f)
+                if (expanded.contains(f.expandKey)) {
+                    for (a in e.apps) {
+                        val d = DApp(a, e.id, 1)
+                        out.add(d)
+                        val l = notifs[a.component.packageName]
+                        if (!l.isNullOrEmpty() && expanded.contains(d.expandKey)) {
+                            out.add(DBand(a, l, e.id, 2))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return out
+}

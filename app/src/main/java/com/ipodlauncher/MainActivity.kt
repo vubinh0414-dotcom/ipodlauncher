@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var refresh by mutableIntStateOf(0)
+    var homeTick by mutableIntStateOf(0)
 
     lateinit var widgetHost: LauncherWidgetHost
     lateinit var widgetMgr: AppWidgetManager
@@ -60,6 +61,13 @@ class MainActivity : ComponentActivity() {
         try {
             widgetHost.stopListening()
         } catch (_: Exception) {
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            homeTick++
         }
     }
 

@@ -6,10 +6,18 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.graphics.Color as AColor
 import android.os.Bundle
+import android.content.pm.PackageManager
 import android.view.View
 import android.view.ViewGroup
 import android.widget.RemoteViews
 import android.widget.TextView
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -48,15 +56,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 
-/** View widget: khi bật "nền trong suốt" thì xoá nền và đổi màu mọi chữ bên trong. */
+/** View widget: nền trong suốt / đổi màu chữ / ẩn chữ trùng tên app hoặc tên widget. */
 class StyledHostView(ctx: Context) : AppWidgetHostView(ctx) {
     private var transparent = false
     private var textColor = AColor.WHITE
-    private val applyRunnable = Runnable { if (transparent) styleTree(this) }
+    private var hide: Set<String> = emptySet()
+    private val applyRunnable = Runnable {
+        if (transparent || hide.isNotEmpty()) styleTree(this)
+    }
 
-    fun setStyle(t: Boolean, color: Int) {
+    fun setStyle(t: Boolean, color: Int, hideTexts: Set<String>) {
         transparent = t
         textColor = color
+        hide = hideTexts
         schedule()
     }
 
@@ -72,12 +84,32 @@ class StyledHostView(ctx: Context) : AppWidgetHostView(ctx) {
     }
 
     private fun styleTree(v: View) {
-        v.background = null
-        if (v is TextView) v.setTextColor(textColor)
+        if (transparent) v.background = null
+        if (v is TextView) {
+            if (transparent) v.setTextColor(textColor)
+            if (hide.isNotEmpty() && hide.contains(v.text.toString().trim().lowercase())) {
+                v.visibility = View.GONE
+            }
+        }
         if (v is ViewGroup) {
             for (i in 0 until v.childCount) styleTree(v.getChildAt(i))
         }
     }
+}
+
+private fun appLabelOf(pm: PackageManager, p: AppWidgetProviderInfo): String = try {
+    pm.getApplicationLabel(pm.getApplicationInfo(p.provider.packageName, 0)).toString()
+} catch (e: Exception) {
+    ""
+}
+
+private fun widgetLabels(ctx: Context, p: AppWidgetProviderInfo): Set<String> {
+    val pm = ctx.packageManager
+    val s = HashSet<String>()
+    s.add(p.loadLabel(pm).lowercase())
+    s.add(appLabelOf(pm, p).lowercase())
+    s.remove("")
+    return s
 }
 
 class LauncherWidgetHost(ctx: Context, id: Int) : AppWidgetHost(ctx, id) {
@@ -119,7 +151,7 @@ fun WidgetPage(
             .padding(16.dp),
         header = {
             ScreenHeader(
-                title = if (ws.hideTitle) "" else "Widgets",
+                title = "Widgets",
                 pal = pal,
                 onLongPress = onSettings,
                 leading = {
@@ -232,12 +264,16 @@ private fun WidgetItemView(
     ) {
         val w = maxWidth.value.toInt()
         val h = item.heightDp
-        key(ws.transparent, ws.textColor) {
+        key(ws.transparent, ws.textColor, ws.hideLabel) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { c ->
                     val v = env.widgetHost.createView(c, item.id, info) as StyledHostView
-                    v.setStyle(ws.transparent, ws.textColor)
+                    v.setStyle(
+                        ws.transparent,
+                        ws.textColor,
+                        if (ws.hideLabel) widgetLabels(c, info) else emptySet()
+                    )
                     v
                 },
                 update = { v -> v.updateAppWidgetSize(Bundle(), w, h, w, h) }
@@ -272,6 +308,20 @@ private fun EditBtn(text: String, onClick: () -> Unit) {
     )
 }
 
+private fun loadWidgetPreview(ctx: Context, p: AppWidgetProviderInfo, dpi: Int): ImageBitmap? = try {
+    val d = p.loadPreviewImage(ctx, dpi) ?: p.loadIcon(ctx, dpi)
+    if (d == null) {
+        null
+    } else {
+        val w0 = if (d.intrinsicWidth > 0) d.intrinsicWidth else 256
+        val h0 = if (d.intrinsicHeight > 0) d.intrinsicHeight else 128
+        val sc = minOf(1f, 480f / maxOf(w0, h0))
+        d.toBitmap(maxOf(1, (w0 * sc).toInt()), maxOf(1, (h0 * sc).toInt())).asImageBitmap()
+    }
+} catch (e: Exception) {
+    null
+}
+
 @Composable
 private fun WidgetPicker(
     env: MainActivity,
@@ -280,14 +330,10 @@ private fun WidgetPicker(
 ) {
     val ctx = LocalContext.current
     val pm = ctx.packageManager
-    fun appLabel(p: AppWidgetProviderInfo): String = try {
-        pm.getApplicationLabel(pm.getApplicationInfo(p.provider.packageName, 0)).toString()
-    } catch (e: Exception) {
-        ""
-    }
+    val dpi = ctx.resources.displayMetrics.densityDpi
     val providers = remember {
         env.widgetMgr.installedProviders.sortedBy {
-            appLabel(it).lowercase() + it.loadLabel(pm).lowercase()
+            appLabelOf(pm, it).lowercase() + it.loadLabel(pm).lowercase()
         }
     }
     AlertDialog(
@@ -296,17 +342,48 @@ private fun WidgetPicker(
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Huỷ") } },
         text = {
-            LazyColumn(Modifier.height(420.dp)) {
+            LazyColumn(Modifier.height(480.dp)) {
                 itemsIndexed(providers) { _, p ->
-                    Text(
-                        appLabel(p).let { a -> if (a.isEmpty()) "" else a + " · " } + p.loadLabel(pm),
-                        modifier = Modifier
+                    val preview = remember(p) { loadWidgetPreview(ctx, p, dpi) }
+                    Column(
+                        Modifier
                             .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Gray.copy(alpha = 0.14f))
                             .clickable { onPick(p) }
-                            .padding(vertical = 13.dp, horizontal = 4.dp),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                            .padding(10.dp)
+                    ) {
+                        if (preview != null) {
+                            Image(
+                                bitmap = preview,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 140.dp)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        Text(
+                            p.loadLabel(pm),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val sizeText =
+                            if (p.targetCellWidth > 0 && p.targetCellHeight > 0)
+                                "  ·  " + p.targetCellWidth + "×" + p.targetCellHeight
+                            else ""
+                        Text(
+                            appLabelOf(pm, p) + sizeText,
+                            fontSize = 12.sp,
+                            color = Color.Gray,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

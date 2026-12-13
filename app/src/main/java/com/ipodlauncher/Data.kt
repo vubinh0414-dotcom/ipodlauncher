@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.LauncherApps
 import android.os.Process
+import android.os.UserHandle
+import android.os.UserManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -19,21 +21,47 @@ import androidx.core.graphics.drawable.toBitmap
 data class AppInfo(
     val label: String,
     val component: ComponentName,
-    val icon: ImageBitmap
-)
+    val icon: ImageBitmap,
+    val user: UserHandle,
+    val uid: Long
+) {
+    /** Khoá duy nhất: app profile chính giữ nguyên dạng cũ, app work profile thêm "@serial". */
+    val key: String =
+        if (uid == 0L) component.flattenToString() else component.flattenToString() + "@" + uid
+}
 
 fun loadApps(ctx: Context): List<AppInfo> {
     val la = ctx.getSystemService(LauncherApps::class.java) ?: return emptyList()
-    return la.getActivityList(null, Process.myUserHandle())
-        .filter { it.componentName.packageName != ctx.packageName }
-        .map {
-            AppInfo(
-                label = it.label.toString(),
-                component = it.componentName,
-                icon = it.getIcon(0).toBitmap(96, 96).asImageBitmap()
+    val um = ctx.getSystemService(UserManager::class.java)
+    val mine = Process.myUserHandle()
+    val out = ArrayList<AppInfo>()
+    for (u in la.profiles) {
+        val isMine = u == mine
+        val serial = try {
+            um?.getSerialNumberForUser(u) ?: 1L
+        } catch (e: Exception) {
+            1L
+        }
+        val uid = if (isMine) 0L else (if (serial <= 0L) 1L else serial)
+        val list = try {
+            la.getActivityList(null, u)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        for (info in list) {
+            if (isMine && info.componentName.packageName == ctx.packageName) continue
+            out.add(
+                AppInfo(
+                    label = info.label.toString(),
+                    component = info.componentName,
+                    icon = info.getBadgedIcon(0).toBitmap(96, 96).asImageBitmap(),
+                    user = u,
+                    uid = uid
+                )
             )
         }
-        .sortedBy { it.label.lowercase() }
+    }
+    return out.sortedBy { it.label.lowercase() }
 }
 
 fun centerRect(view: View): Rect {
@@ -76,8 +104,30 @@ fun launchComponent(ctx: Context, view: View, cn: ComponentName, r: Rect) {
     }
 }
 
-fun launchApp(ctx: Context, view: View, app: AppInfo, r: Rect) =
-    launchComponent(ctx, view, app.component, r)
+/** Mở app (kể cả work profile) qua LauncherApps. noAnim = true: tắt hiệu ứng hệ thống (launcher tự vẽ hiệu ứng). */
+fun launchApp(ctx: Context, view: View, app: AppInfo, r: Rect, noAnim: Boolean = false) {
+    Stats.hit(app.key)
+    val la = ctx.getSystemService(LauncherApps::class.java)
+    val opts = try {
+        if (noAnim) ActivityOptions.makeCustomAnimation(ctx, R.anim.none, R.anim.none)
+        else ActivityOptions.makeScaleUpAnimation(
+            view, r.left.toInt(), r.top.toInt(), r.width.toInt(), r.height.toInt()
+        )
+    } catch (e: Exception) {
+        null
+    }
+    try {
+        if (la == null) throw IllegalStateException()
+        la.startMainActivity(
+            app.component,
+            app.user,
+            android.graphics.Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt()),
+            opts?.toBundle()
+        )
+    } catch (e: Exception) {
+        if (app.user == Process.myUserHandle()) launchComponent(ctx, view, app.component, r)
+    }
+}
 
 /** Danh sách shortcut (id, nhãn) của 1 app. Cần launcher là launcher mặc định. */
 fun loadShortcuts(ctx: Context, pkg: String): List<Pair<String, String>> {
@@ -126,7 +176,7 @@ data class WidgetStyle(
     val radius: Int,
     val transparent: Boolean,
     val textColor: Int,
-    val hideTitle: Boolean = false
+    val hideLabel: Boolean = false
 )
 
 data class WidgetItem(val id: Int, val heightDp: Int)
@@ -156,7 +206,7 @@ class Prefs(ctx: Context) {
         radius = sp.getInt("w_radius", 20),
         transparent = sp.getBoolean("w_transp", false),
         textColor = sp.getInt("w_color", 0xFFFFFFFF.toInt()),
-        hideTitle = sp.getBoolean("w_hide_title", false)
+        hideLabel = sp.getBoolean("w_hide_label", false)
     )
 
     fun saveWidgetStyle(s: WidgetStyle) {
@@ -164,7 +214,7 @@ class Prefs(ctx: Context) {
             .putInt("w_radius", s.radius)
             .putBoolean("w_transp", s.transparent)
             .putInt("w_color", s.textColor)
-            .putBoolean("w_hide_title", s.hideTitle)
+            .putBoolean("w_hide_label", s.hideLabel)
             .apply()
     }
 
@@ -183,14 +233,25 @@ class Prefs(ctx: Context) {
         sp.edit().putString("widgets", l.joinToString(";") { it.id.toString() + ":" + it.heightDp }).apply()
     }
 
-    fun homeSet(): Set<String>? {
-        val raw = sp.getString("home_apps", null) ?: return null
-        return raw.split("\n").filter { it.isNotBlank() }.toSet()
+    fun layout(name: String): Layout? {
+        val j = sp.getString("layout_" + name, null)
+        if (j != null) return layoutFromJson(j)
+        if (name == "home") {
+            val old = sp.getString("home_apps", null) ?: return null
+            return Layout(old.split("\n").filter { it.isNotBlank() }.map { "a:" + it }, emptyList())
+        }
+        return null
     }
 
-    fun saveHomeSet(s: Set<String>?) {
-        if (s == null) sp.edit().remove("home_apps").apply()
-        else sp.edit().putString("home_apps", s.joinToString("\n")).apply()
+    fun saveLayout(name: String, l: Layout?) {
+        val e = sp.edit()
+        if (l == null) {
+            e.remove("layout_" + name)
+            if (name == "home") e.remove("home_apps")
+        } else {
+            e.putString("layout_" + name, l.toJson())
+        }
+        e.apply()
     }
 
     fun saveTheme(t: ThemeState) {
