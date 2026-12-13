@@ -7,8 +7,13 @@ import android.content.Context
 import android.graphics.Color as AColor
 import android.os.Bundle
 import android.content.pm.PackageManager
+import android.appwidget.AppWidgetManager
+import android.content.Intent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.BaseAdapter
 import android.widget.RemoteViews
 import android.widget.TextView
 import androidx.compose.foundation.Image
@@ -78,6 +83,61 @@ class StyledHostView(ctx: Context) : AppWidgetHostView(ctx) {
     override fun updateAppWidget(remoteViews: RemoteViews?) {
         super.updateAppWidget(remoteViews)
         schedule()
+    }
+
+    // Widget dạng danh sách (Google Tasks...): sau khi chạm (tick, xoá...) app widget xử lý bất đồng bộ nên
+    // launcher chủ động nạp lại dữ liệu danh sách, và nhắc nhà cung cấp widget cập nhật.
+    private val reloadLists = Runnable { reloadAdapters() }
+    private val pokeProvider = Runnable { requestProviderUpdate() }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val r = super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP) {
+            removeCallbacks(reloadLists)
+            removeCallbacks(pokeProvider)
+            postDelayed(reloadLists, 350)
+            postDelayed(pokeProvider, 700)
+            postDelayed(reloadLists, 1300)
+            postDelayed(reloadLists, 2500)
+        }
+        return r
+    }
+
+    private fun reloadAdapters() {
+        val ids = ArrayList<Int>()
+        collectAdapters(this, ids)
+        val mgr = AppWidgetManager.getInstance(context)
+        for (vid in ids) {
+            try {
+                mgr.notifyAppWidgetViewDataChanged(appWidgetId, vid)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun collectAdapters(v: View, ids: MutableList<Int>) {
+        if (v is AdapterView<*>) {
+            try {
+                (v.adapter as? BaseAdapter)?.notifyDataSetChanged()
+            } catch (_: Throwable) {
+            }
+            if (v.id != View.NO_ID) ids.add(v.id)
+        }
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) collectAdapters(v.getChildAt(i), ids)
+        }
+    }
+
+    private fun requestProviderUpdate() {
+        val info = appWidgetInfo ?: return
+        try {
+            context.sendBroadcast(
+                Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                    .setComponent(info.provider)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(appWidgetId))
+            )
+        } catch (_: Throwable) {
+        }
     }
 
     private fun schedule() {
