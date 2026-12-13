@@ -12,8 +12,18 @@ android {
         applicationId = "com.ipodlauncher"
         minSdk = 31
         targetSdk = 35
-        versionCode = 13
+        versionCode = 14
         versionName = "0.2.1"
+    }
+
+    signingConfigs {
+        // keystore cố định nằm trong repo: mọi bản build đều cùng chữ ký nên cài đè được
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {

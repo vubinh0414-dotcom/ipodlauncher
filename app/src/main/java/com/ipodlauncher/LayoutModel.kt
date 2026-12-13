@@ -147,8 +147,8 @@ fun entriesAll(apps: List<AppInfo>, layout: Layout?): List<ListEntry> {
 }
 
 fun latestNotif(e: ListEntry, notifs: Map<String, List<NotifItem>>): Long = when (e) {
-    is AppEntry -> notifs[e.app.component.packageName]?.firstOrNull()?.time ?: -1L
-    is FolderEntry -> e.apps.maxOfOrNull { notifs[it.component.packageName]?.firstOrNull()?.time ?: -1L } ?: -1L
+    is AppEntry -> notifs[e.app.nkey]?.firstOrNull()?.time ?: -1L
+    is FolderEntry -> e.apps.maxOfOrNull { notifs[it.nkey]?.firstOrNull()?.time ?: -1L } ?: -1L
 }
 
 /** Chỉ dùng cho Home: mục có thông báo nổi lên đầu, thông báo mới nhất ở trên cùng. */
@@ -175,17 +175,17 @@ class DFolder(val id: String, val name: String, val apps: List<AppInfo>) : DItem
     override val key: String = expandKey
 }
 
-class DBand(
+class DNotif(
     val app: AppInfo,
-    val list: List<NotifItem>,
+    val n: NotifItem,
     val folderId: String?,
     override val depth: Int
 ) : DItem() {
-    override val key: String = "n:" + app.key + "|" + (folderId ?: "")
+    override val key: String = "n:" + app.key + "|" + (folderId ?: "") + "|" + n.key
 }
 
 fun folderNotifCount(f: DFolder, notifs: Map<String, List<NotifItem>>): Int =
-    f.apps.sumOf { notifs[it.component.packageName]?.size ?: 0 }
+    f.apps.sumOf { notifs[it.nkey]?.size ?: 0 }
 
 fun buildDisplay(
     entries: List<ListEntry>,
@@ -198,9 +198,9 @@ fun buildDisplay(
             is AppEntry -> {
                 val d = DApp(e.app, null, 0)
                 out.add(d)
-                val l = notifs[e.app.component.packageName]
+                val l = notifs[e.app.nkey]
                 if (!l.isNullOrEmpty() && expanded.contains(d.expandKey)) {
-                    out.add(DBand(e.app, l, null, 1))
+                    for (n in l) out.add(DNotif(e.app, n, null, 1))
                 }
             }
             is FolderEntry -> {
@@ -210,9 +210,9 @@ fun buildDisplay(
                     for (a in e.apps) {
                         val d = DApp(a, e.id, 1)
                         out.add(d)
-                        val l = notifs[a.component.packageName]
+                        val l = notifs[a.nkey]
                         if (!l.isNullOrEmpty() && expanded.contains(d.expandKey)) {
-                            out.add(DBand(a, l, e.id, 2))
+                            for (n in l) out.add(DNotif(a, n, e.id, 2))
                         }
                     }
                 }
@@ -220,4 +220,30 @@ fun buildDisplay(
         }
     }
     return out
+}
+
+// ---------- thao tác thư mục bổ sung ----------
+
+fun Layout.mergeIntoFolder(targetKey: String, draggedKey: String, name: String): Layout {
+    val l1 = newFolder(name, targetKey)
+    val id = l1.folders.last().id
+    return l1.addToFolder(id, draggedKey)
+}
+
+fun Layout.createFolderWith(keys: List<String>, name: String): Layout {
+    if (keys.isEmpty()) return this
+    var l = newFolder(name, keys[0])
+    val id = l.folders.last().id
+    for (k in keys.drop(1)) l = l.addToFolder(id, k)
+    return l
+}
+
+/** Thêm nguyên 1 thư mục (từ layout khác) vào layout này. */
+fun Layout.addFolderCopy(name: String, keys: List<String>): Layout {
+    val id = System.currentTimeMillis().toString()
+    val rest = Layout(
+        order.filter { t -> !(t.startsWith("a:") && keys.contains(t.substring(2))) },
+        folders.map { f -> f.copy(apps = f.apps.filter { k -> !keys.contains(k) }) }
+    )
+    return Layout(rest.order + ("f:" + id), rest.folders + FolderData(id, name, keys))
 }

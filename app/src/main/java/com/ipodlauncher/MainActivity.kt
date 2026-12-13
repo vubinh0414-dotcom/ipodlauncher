@@ -1,9 +1,13 @@
 package com.ipodlauncher
 
+import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -32,8 +36,71 @@ class MainActivity : ComponentActivity() {
             if (r.resultCode == RESULT_OK) proceedConfigure() else cancelPending()
         }
 
+    private val exportLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri != null) writeBackup(uri)
+        }
+
+    private val importLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) readBackup(uri)
+        }
+
+    fun startBackup() {
+        try {
+            exportLauncher.launch("ipod-launcher-backup.json")
+        } catch (_: Exception) {
+        }
+    }
+
+    fun startRestore() {
+        try {
+            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun writeBackup(uri: Uri) {
+        try {
+            contentResolver.openOutputStream(uri, "wt")?.use {
+                it.write(Backup.export(this).toByteArray(Charsets.UTF_8))
+            }
+            Toast.makeText(this, "Đã sao lưu cài đặt", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Sao lưu thất bại", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun readBackup(uri: Uri) {
+        val text = try {
+            contentResolver.openInputStream(uri)?.use { String(it.readBytes(), Charsets.UTF_8) }
+        } catch (e: Exception) {
+            null
+        }
+        val ok = text != null && Backup.restore(this, text) { id -> widgetMgr.getAppWidgetInfo(id) != null }
+        if (ok) {
+            Toast.makeText(this, "Đã khôi phục, đang tải lại…", Toast.LENGTH_SHORT).show()
+            recreate()
+        } else {
+            Toast.makeText(this, "File sao lưu không hợp lệ", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val phonePerm =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    fun requestPhonePermission() {
+        try {
+            phonePerm.launch(Manifest.permission.READ_PHONE_STATE)
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.attributes = window.attributes.also {
+            it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
         widgetMgr = AppWidgetManager.getInstance(this)
         widgetHost = LauncherWidgetHost(applicationContext, 1024)
         enableEdgeToEdge()

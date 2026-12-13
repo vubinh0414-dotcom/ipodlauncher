@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.LauncherApps
+import android.net.Uri
+import android.provider.Settings
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
@@ -28,21 +30,29 @@ data class AppInfo(
     /** Khoá duy nhất: app profile chính giữ nguyên dạng cũ, app work profile thêm "@serial". */
     val key: String =
         if (uid == 0L) component.flattenToString() else component.flattenToString() + "@" + uid
+
+    /** Khoá thông báo: phân biệt cùng 1 package ở profile chính / work / thư mục bảo mật. */
+    val nkey: String = component.packageName + "|" + uid
+}
+
+fun uidOf(ctx: Context, u: UserHandle): Long {
+    if (u == Process.myUserHandle()) return 0L
+    val um = ctx.getSystemService(UserManager::class.java)
+    val serial = try {
+        um?.getSerialNumberForUser(u) ?: 1L
+    } catch (e: Exception) {
+        1L
+    }
+    return if (serial <= 0L) 1L else serial
 }
 
 fun loadApps(ctx: Context): List<AppInfo> {
     val la = ctx.getSystemService(LauncherApps::class.java) ?: return emptyList()
-    val um = ctx.getSystemService(UserManager::class.java)
     val mine = Process.myUserHandle()
     val out = ArrayList<AppInfo>()
     for (u in la.profiles) {
         val isMine = u == mine
-        val serial = try {
-            um?.getSerialNumberForUser(u) ?: 1L
-        } catch (e: Exception) {
-            1L
-        }
-        val uid = if (isMine) 0L else (if (serial <= 0L) 1L else serial)
+        val uid = uidOf(ctx, u)
         val list = try {
             la.getActivityList(null, u)
         } catch (e: Exception) {
@@ -130,7 +140,11 @@ fun launchApp(ctx: Context, view: View, app: AppInfo, r: Rect, noAnim: Boolean =
 }
 
 /** Danh sách shortcut (id, nhãn) của 1 app. Cần launcher là launcher mặc định. */
-fun loadShortcuts(ctx: Context, pkg: String): List<Pair<String, String>> {
+fun loadShortcuts(
+    ctx: Context,
+    pkg: String,
+    user: UserHandle = Process.myUserHandle()
+): List<Pair<String, String>> {
     val la = ctx.getSystemService(LauncherApps::class.java) ?: return emptyList()
     return try {
         val q = LauncherApps.ShortcutQuery()
@@ -140,7 +154,7 @@ fun loadShortcuts(ctx: Context, pkg: String): List<Pair<String, String>> {
                     LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
                     LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
             )
-        la.getShortcuts(q, Process.myUserHandle())
+        la.getShortcuts(q, user)
             ?.map { Pair(it.id, (it.shortLabel ?: it.id).toString()) }
             ?: emptyList()
     } catch (e: Exception) {
@@ -154,6 +168,34 @@ fun launchShortcut(ctx: Context, arg: String) {
     val la = ctx.getSystemService(LauncherApps::class.java) ?: return
     try {
         la.startShortcut(parts[0], parts[1], null, null, Process.myUserHandle())
+    } catch (_: Exception) {
+    }
+}
+
+fun startShortcutFor(ctx: Context, pkg: String, id: String, user: UserHandle) {
+    val la = ctx.getSystemService(LauncherApps::class.java) ?: return
+    try {
+        la.startShortcut(pkg, id, null, null, user)
+    } catch (_: Exception) {
+    }
+}
+
+fun openAppInfo(ctx: Context, pkg: String) {
+    try {
+        ctx.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (_: Exception) {
+    }
+}
+
+fun uninstallApp(ctx: Context, pkg: String) {
+    try {
+        ctx.startActivity(
+            Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     } catch (_: Exception) {
     }
 }
@@ -252,6 +294,25 @@ class Prefs(ctx: Context) {
             e.putString("layout_" + name, l.toJson())
         }
         e.apply()
+    }
+
+    fun fullscreen(): Boolean = sp.getBoolean("fullscreen", false)
+
+    fun saveFullscreen(b: Boolean) {
+        sp.edit().putBoolean("fullscreen", b).apply()
+    }
+
+    fun sysAnim(): Boolean = sp.getBoolean("sys_anim", false)
+
+    fun saveSysAnim(b: Boolean) {
+        sp.edit().putBoolean("sys_anim", b).apply()
+    }
+
+    fun hidden(): Set<String> =
+        (sp.getString("hidden", "") ?: "").split("\n").filter { it.isNotBlank() }.toSet()
+
+    fun saveHidden(s: Set<String>) {
+        sp.edit().putString("hidden", s.joinToString("\n")).apply()
     }
 
     fun saveTheme(t: ThemeState) {

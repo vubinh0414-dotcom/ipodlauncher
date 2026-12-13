@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="LauncherTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <!-- cờ này giúp hệ thống coi đây là màn hình Home: dùng hiệu ứng mở app kiểu launcher -->
+        <item name="android:windowShowWallpaper">true</item>
+    </style>
+</resources>

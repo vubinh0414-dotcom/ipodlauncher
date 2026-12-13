@@ -69,7 +69,7 @@ class NotifService : NotificationListenerService() {
             val text = (ex?.getCharSequence(Notification.EXTRA_BIG_TEXT)
                 ?: ex?.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
             if (title.isBlank() && text.isBlank()) continue
-            map.getOrPut(sbn.packageName) { mutableListOf() }.add(
+            map.getOrPut(sbn.packageName + "|" + uidOf(this, sbn.user)) { mutableListOf() }.add(
                 NotifItem(sbn.key, sbn.packageName, title, text, sbn.postTime, n.contentIntent, sbn.isClearable)
             )
         }
