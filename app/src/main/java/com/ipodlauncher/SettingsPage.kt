@@ -314,6 +314,11 @@ fun SettingsPage(
                 onWidgetStyle(ws.copy(transparent = it))
             }
             if (ws.transparent) {
+                SToggle(pal, "Chữ tự động ngược màu nền", ws.autoText) {
+                    onWidgetStyle(ws.copy(autoText = it))
+                }
+            }
+            if (ws.transparent && !ws.autoText) {
                 Swatches(
                     pal,
                     listOf(0xFFFFFFFF, 0xFF000000, 0xFFD0D0D8, 0xFF2F7FE8, 0xFFFFA726, 0xFF66BB6A).map { Color(it) },

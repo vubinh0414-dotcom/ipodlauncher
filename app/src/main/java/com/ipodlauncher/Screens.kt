@@ -51,6 +51,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,10 +76,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate as rotateDraw
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -401,15 +410,18 @@ fun HomePage(
     val launcher = LocalLauncher.current
     val focusManager = LocalFocusManager.current
     val haptics = remember { Haptics(ctx) }
+    val scope = rememberCoroutineScope()
     val state = rememberLazyListState()
     val focus = remember { FocusRequester() }
     val drag = remember { DragCtl() }
+    val hl = remember { HlCtl() }
+    val reply = remember { ReplyCtl() }
     var selected by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     var listBounds by remember { mutableStateOf(Rect.Zero) }
     var menuTarget by remember { mutableStateOf<DItem?>(null) }
-    val notifs = NotifStore.byPkg
+    val notifs = NotifStore.sorted()
 
     val searchEntries: List<ListEntry> = remember(searchApps, query, searching) {
         if (!searching) emptyList()
@@ -422,18 +434,39 @@ fun HomePage(
     val entries: List<ListEntry> = if (searching) searchEntries else floatNotified(baseEntries, notifs)
     val display = buildDisplay(entries, expanded, notifs)
     val selectable = display.filter { it is DApp || it is DFolder || it is DNotif }
+
+    // Các điểm dừng của con trỏ: mỗi dòng 1 điểm; thông báo có nút chức năng thì thêm 1 điểm cho mỗi nút (trái -> phải)
+    val stops = ArrayList<Stop>()
+    val firstStop = ArrayList<Int>()
+    for (s in selectable) {
+        firstStop.add(stops.size)
+        stops.add(Stop(s, -1))
+        if (s is DNotif) {
+            for (i in s.n.actions.indices) stops.add(Stop(s, i))
+        }
+    }
     val footer: String? =
         if (searching && query.isNotBlank()) "Tìm \"" + query + "\" trên Google" else null
-    val maxIndex = selectable.size - 1 + (if (footer != null) 1 else 0)
-    val selectedKey: String? = selectable.getOrNull(selected)?.key
-    val footerSelected = footer != null && selected == selectable.size
+    val maxIndex = stops.size - 1 + (if (footer != null) 1 else 0)
+    val curStop: Stop? = stops.getOrNull(selected)
+    val selectedKey: String? = curStop?.item?.key
+    val selectedSub: Int = curStop?.sub ?: -1
+    val footerSelected = footer != null && selected == stops.size
 
     fun toggle(k: String) {
         expanded = if (expanded.contains(k)) expanded - k else expanded + k
     }
 
     fun lazyIndexOfSelected(): Int =
-        if (selectedKey == null) display.size else display.indexOfFirst { it.key == selectedKey }
+        if (selectedKey == null) (if (footerSelected) display.size else -1)
+        else display.indexOfFirst { it.key == selectedKey }
+
+    val selLazyIdx = lazyIndexOfSelected()
+    SideEffect {
+        hl.selKey = if (footerSelected) "footer" else selectedKey
+        hl.selIdx = selLazyIdx
+        hl.sub = selectedSub
+    }
 
     LaunchedEffect(searching) {
         if (searching) {
@@ -450,30 +483,70 @@ fun HomePage(
         selected = 0
         state.scrollToItem(0)
     }
-    // Vạch xanh đứng yên ở mép; nội dung trôi mượt từng chút một (không nhảy / không nháy)
+    LaunchedEffect(maxIndex) {
+        if (maxIndex >= 0 && selected > maxIndex) selected = maxIndex
+    }
+    // Vạch xanh đứng yên ở mép trên / mép dưới khi danh sách phải trôi sang trang;
+    // chỉ chữ + icon trôi qua vạch (vạch là vị trí, không dính vào dòng).
     LaunchedEffect(selected, display.size) {
         val li = lazyIndexOfSelected()
         if (li < 0) return@LaunchedEffect
+        val myId = ++hl.runId
+        hl.selKey = if (footerSelected) "footer" else selectedKey
+        hl.selIdx = li
+        hl.sub = selectedSub
         val info = state.layoutInfo
         val item = info.visibleItemsInfo.firstOrNull { it.index == li }
         if (item == null) {
+            hl.fixed = false
             val lastIdx = info.visibleItemsInfo.lastOrNull()?.index ?: 0
             val target = if (li > lastIdx) maxOf(0, li - info.visibleItemsInfo.size + 2) else li
             state.animateScrollToItem(target)
-        } else {
-            val top = item.offset
-            val bottom = item.offset + item.size
-            if (bottom > info.viewportEndOffset) {
-                state.animateScrollBy((bottom - info.viewportEndOffset).toFloat())
-            } else if (top < info.viewportStartOffset) {
-                state.animateScrollBy((top - info.viewportStartOffset).toFloat())
-            }
+            return@LaunchedEffect
+        }
+        val r = hl.currentRect(state)
+        if (r == null) {
+            hl.fixed = false
+            return@LaunchedEffect
+        }
+        val vs = info.viewportStartOffset.toFloat()
+        val ve = info.viewportEndOffset.toFloat()
+        val delta = when {
+            r.bottom > ve -> r.bottom - ve
+            r.top < vs -> r.top - vs
+            else -> 0f
+        }
+        if (delta == 0f) {
+            hl.fixed = false
+            return@LaunchedEffect
+        }
+        hl.fixedTop = r.top - delta
+        hl.fixedH = r.bottom - r.top
+        hl.fixed = true
+        try {
+            state.animateScrollBy(delta)
+        } finally {
+            if (hl.runId == myId) hl.fixed = false
         }
     }
 
     fun move(delta: Int) {
         if (maxIndex < 0) return
         selected = (selected + delta).coerceIn(0, maxIndex)
+    }
+
+    // Nút ◀◀ / ▶▶: nhảy 7 dòng (không tính các nút chức năng của thông báo)
+    fun movePage(dir: Int) {
+        if (maxIndex < 0) return
+        val footerExtra = if (footer != null) 1 else 0
+        val cur = if (curStop != null) selectable.indexOf(curStop.item) else selectable.size
+        val t = (cur + dir * 7).coerceIn(0, selectable.size - 1 + footerExtra)
+        selected = if (t >= selectable.size) stops.size else firstStop[t]
+    }
+
+    fun scrollTop() {
+        selected = 0
+        scope.launch { state.animateScrollToItem(0) }
     }
 
     fun doGoogle() {
@@ -501,24 +574,54 @@ fun HomePage(
         if (searching) onSearching(false)
     }
 
-    // Nút giữa: app có thông báo => bấm vào biểu tượng thông báo; còn lại => mở app
-    fun center() {
-        val item = selectable.getOrNull(selected)
-        if (item == null) {
+    fun runNotifAction(item: DNotif, sub: Int) {
+        val a = item.n.actions.getOrNull(sub) ?: return
+        if (a.remote != null) reply.toggle(item.key, sub) else sendPending(ctx, a.pi)
+    }
+
+    // Nhấn 1 lần nút giữa: app / thư mục => mở / đóng list thông báo (app không có thông báo => mở app);
+    // thông báo => mở thông báo; đang ở nút chức năng của thông báo => bấm nút đó.
+    fun centerTap() {
+        val st = stops.getOrNull(selected)
+        if (st == null) {
             if (footer != null) doGoogle()
             return
         }
-        when (item) {
+        when (val item = st.item) {
             is DFolder -> toggle(item.expandKey)
             is DApp -> {
                 val l = notifs[item.app.nkey]
                 if (!l.isNullOrEmpty()) toggle(item.expandKey) else launchShown(item.app, selectedRect())
             }
-            is DNotif -> openNotif(item.n)
+            is DNotif -> if (st.sub >= 0) runNotifAction(item, st.sub) else openNotif(item.n)
         }
     }
 
-    // Menu "check it all": mở / đóng mọi dòng có badge thông báo
+    // Nhấn giữ nút giữa: app => vào app; thông báo (hoặc nút của nó) => ghim / bỏ ghim.
+    fun centerLong() {
+        val st = stops.getOrNull(selected)
+        if (st == null) {
+            if (footer != null) doGoogle()
+            return
+        }
+        when (val item = st.item) {
+            is DApp -> launchShown(item.app, selectedRect())
+            is DNotif -> NotifStore.togglePin(item.n.key)
+            is DFolder -> {}
+        }
+    }
+
+    // Enter khi đang tìm: mở dòng đang chọn (mặc định là kết quả đầu tiên); chỉ khi không có kết quả mới tìm Google
+    fun submitSearch() {
+        if (query.isBlank()) return
+        val st = stops.getOrNull(selected)
+        val item = st?.item
+        if (item is DApp) launchShown(item.app, selectedRect())
+        else if (st == null) doGoogle()
+        else centerTap()
+    }
+
+    // Menu "check it all": mở / đóng mọi dòng có badge thông báo. Khi mở thì tự lên đầu để xem luôn.
     fun checkAll() {
         val keys = HashSet<String>()
         for (e in entries) {
@@ -539,15 +642,34 @@ fun HomePage(
             }
         }
         if (keys.isEmpty()) return
-        expanded = if (expanded.containsAll(keys)) expanded - keys else expanded + keys
+        if (expanded.containsAll(keys)) {
+            expanded = expanded - keys
+        } else {
+            expanded = expanded + keys
+            scrollTop()
+        }
+    }
+
+    // Tắt thông báo đang trỏ (như bấm ✕); không có hiệu lực với thông báo đã ghim
+    fun dismissCurrent() {
+        val item = curStop?.item as? DNotif ?: return
+        NotifStore.dismiss(item.n)
+    }
+
+    // Tắt toàn bộ thông báo (trừ thông báo đã ghim)
+    fun dismissEverything() {
+        NotifStore.dismissAll()
+        scrollTop()
     }
 
     fun handleButton(i: Int) {
         val a = buttons.getOrNull(i) ?: return
         when (a.type) {
-            "pgup" -> move(-7)
-            "pgdn" -> move(7)
+            "pgup" -> movePage(-1)
+            "pgdn" -> movePage(1)
             "checkall" -> checkAll()
+            "dismiss1" -> dismissCurrent()
+            "dismissall" -> dismissEverything()
             else -> onAction(a)
         }
     }
@@ -582,10 +704,11 @@ fun HomePage(
                     title = "Apps",
                     pal = pal,
                     onLongPress = onSettings,
+                    onTap = { scrollTop() },
                     searching = searching,
                     query = query,
                     onQuery = { query = it },
-                    onSubmit = { doGoogle() },
+                    onSubmit = { submitSearch() },
                     onClose = { onSearching(false) },
                     focus = focus,
                     leading = if (fullscreen) statusLead else null,
@@ -608,6 +731,8 @@ fun HomePage(
                 footer = footer,
                 onFooter = { doGoogle() },
                 drag = if (searching) null else drag,
+                hl = hl,
+                reply = reply,
                 onTap = { item, r ->
                     when (item) {
                         is DApp -> launchShown(item.app, r)
@@ -642,7 +767,8 @@ fun HomePage(
             haptics = haptics,
             onStep = { move(it) },
             onButton = { handleButton(it) },
-            onCenter = { center() }
+            onCenter = { centerTap() },
+            onCenterLong = { centerLong() }
         )
         Spacer(Modifier.height(10.dp))
     }
@@ -676,6 +802,7 @@ fun AllAppsPage(
     val ctx = LocalContext.current
     val launcher = LocalLauncher.current
     val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val drag = remember { DragCtl() }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     var menuTarget by remember { mutableStateOf<DItem?>(null) }
@@ -712,6 +839,7 @@ fun AllAppsPage(
                 title = "All Apps",
                 pal = pal,
                 onLongPress = onSettings,
+                onTap = { scope.launch { state.animateScrollToItem(0) } },
                 leading = {
                     if (selectMode) {
                         Text(
@@ -892,6 +1020,7 @@ fun ScreenHeader(
     title: String,
     pal: Palette,
     onLongPress: () -> Unit,
+    onTap: () -> Unit = {},
     searching: Boolean = false,
     query: String = "",
     onQuery: (String) -> Unit = {},
@@ -901,13 +1030,15 @@ fun ScreenHeader(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val tapNow by rememberUpdatedState(onTap)
+    val longNow by rememberUpdatedState(onLongPress)
     Box(
         Modifier
             .fillMaxWidth()
             .height(40.dp)
             .background(Brush.verticalGradient(listOf(pal.headerTop, pal.headerBottom)))
             .pointerInput(searching) {
-                if (!searching) detectTapGestures(onLongPress = { onLongPress() })
+                if (!searching) detectTapGestures(onTap = { tapNow() }, onLongPress = { longNow() })
             },
         contentAlignment = Alignment.Center
     ) {
@@ -984,6 +1115,8 @@ fun AppList(
     footer: String? = null,
     onFooter: () -> Unit = {},
     drag: DragCtl? = null,
+    hl: HlCtl? = null,
+    reply: ReplyCtl? = null,
     selectMode: Boolean = false,
     checked: Set<String> = emptySet(),
     onTap: (DItem, Rect) -> Unit,
@@ -997,6 +1130,8 @@ fun AppList(
     val hlBrush = Brush.verticalGradient(listOf(lerp(pal.highlight, Color.White, 0.18f), pal.highlight))
     val band1 = lerp(pal.bg, Color.White, if (pal.dark) 0.10f else 0.35f)
     val band2 = lerp(pal.bg, Color.White, if (pal.dark) 0.20f else 0.55f)
+    val hlTop = lerp(pal.highlight, Color.White, 0.18f)
+    val replyCtl = reply ?: remember { ReplyCtl() }
     var origin by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier
@@ -1051,6 +1186,16 @@ fun AppList(
                             )
                         }
                     }
+                    .then(
+                        if (hl != null) Modifier.drawBehind { drawBarSlice(hl, state, idx, hlTop, pal.highlight) }
+                        else Modifier
+                    )
+                // dòng này đang nằm dưới vạch xanh? (vạch là vị trí, nên chữ nào trôi qua vạch thì đổi màu)
+                val rowSel by remember(d.key, idx) {
+                    derivedStateOf {
+                        if (hl != null) hl.covers(state, idx, 0f, 0f) else d.key == selectedKey
+                    }
+                }
                 val canDrag = drag != null && d is DApp && !selectMode
                 val cb = RowCb(
                     onTap = { r -> onTap(d, r) },
@@ -1083,7 +1228,7 @@ fun AppList(
                 when (d) {
                     is DApp -> AppRow(
                         d = d,
-                        selected = d.key == selectedKey,
+                        selected = rowSel,
                         count = notifs[d.app.nkey]?.size ?: 0,
                         pal = pal,
                         hlBrush = hlBrush,
@@ -1096,7 +1241,7 @@ fun AppList(
                     )
                     is DFolder -> FolderRow(
                         d = d,
-                        selected = d.key == selectedKey,
+                        selected = rowSel,
                         open = expanded.contains(d.expandKey),
                         count = folderNotifCount(d, notifs),
                         pal = pal,
@@ -1106,29 +1251,59 @@ fun AppList(
                         drag = drag,
                         onBadge = { onBadge(d) }
                     )
-                    is DNotif -> NotifRow(
-                        d = d,
-                        selected = d.key == selectedKey,
-                        pal = pal,
-                        hlBrush = hlBrush,
-                        rowMod = frame,
-                        onClick = onNotifClick,
-                        onDismiss = onNotifDismiss
-                    )
+                    is DNotif -> {
+                        val bodySel by remember(d.key, idx) {
+                            derivedStateOf {
+                                hl != null && hl.covers(state, idx, 0f, (hl.bodyH[d.key] ?: 0).toFloat())
+                            }
+                        }
+                        val actSel by remember(d.key, idx) {
+                            derivedStateOf {
+                                hl != null && (hl.actH[d.key] ?: 0) > 0 &&
+                                    hl.covers(
+                                        state, idx,
+                                        (hl.bodyH[d.key] ?: 0).toFloat(),
+                                        (hl.actH[d.key] ?: 0).toFloat()
+                                    )
+                            }
+                        }
+                        NotifRow(
+                            d = d,
+                            bodySel = bodySel,
+                            actSel = actSel,
+                            curSub = if (hl != null && hl.selKey == d.key) hl.sub else -1,
+                            pal = pal,
+                            rowMod = frame,
+                            hl = hl,
+                            reply = replyCtl,
+                            onClick = onNotifClick,
+                            onDismiss = onNotifDismiss
+                        )
+                    }
                 }
             }
             if (footer != null) {
                 item(key = "footer") {
+                    val fIdx = display.size
+                    val fSel by remember(fIdx) {
+                        derivedStateOf {
+                            if (hl != null) hl.covers(state, fIdx, 0f, 0f) else footerSelected
+                        }
+                    }
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .height(44.dp)
-                            .then(if (footerSelected) Modifier.background(hlBrush) else Modifier)
+                            .then(
+                                if (hl != null) Modifier.drawBehind { drawBarSlice(hl, state, fIdx, hlTop, pal.highlight) }
+                                else if (footerSelected) Modifier.background(hlBrush)
+                                else Modifier
+                            )
                             .clickable { onFooter() }
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val fg = if (footerSelected) pal.highlightFg else pal.screenFg
+                        val fg = if (fSel) pal.highlightFg else pal.screenFg
                         Box(
                             Modifier
                                 .size(26.dp)
@@ -1182,6 +1357,22 @@ fun AppList(
     }
 }
 
+/** Vẽ phần của vạch xanh (vị trí cố định theo danh sách) nằm trong dòng lazy có chỉ số idx. */
+private fun DrawScope.drawBarSlice(hl: HlCtl, state: LazyListState, idx: Int, c1: Color, c2: Color) {
+    val r = hl.rect(state) ?: return
+    val top = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }?.offset?.toFloat() ?: return
+    val y0 = r.top - top
+    val y1 = r.bottom - top
+    if (y1 <= 0f || y0 >= size.height || y1 <= y0) return
+    clipRect(0f, 0f, size.width, size.height) {
+        drawRect(
+            brush = Brush.verticalGradient(listOf(c1, c2), startY = y0, endY = y1),
+            topLeft = Offset(0f, y0),
+            size = Size(size.width, y1 - y0)
+        )
+    }
+}
+
 @Composable
 private fun CheckDot(checked: Boolean, pal: Palette) {
     Box(
@@ -1216,7 +1407,6 @@ private fun AppRow(
     Row(
         rowMod
             .height(44.dp)
-            .then(if (selected) Modifier.background(hlBrush) else Modifier)
             .onGloballyPositioned {
                 bounds = it.boundsInWindow()
                 drag?.bounds?.put(d.key, bounds)
@@ -1343,7 +1533,6 @@ private fun FolderRow(
     Row(
         rowMod
             .height(44.dp)
-            .then(if (selected) Modifier.background(hlBrush) else Modifier)
             .onGloballyPositioned {
                 bounds = it.boundsInWindow()
                 drag?.bounds?.put(d.key, bounds)
@@ -1378,22 +1567,51 @@ private fun FolderRow(
     }
 }
 
+/** Icon ghim: rỗng = chưa ghim, đặc = đã ghim. */
+@Composable
+private fun PinIcon(pinned: Boolean, color: Color, modifier: Modifier) {
+    Canvas(modifier.size(16.dp)) {
+        val w = size.width
+        val h = size.height
+        val sw = 1.6.dp.toPx()
+        val c = if (pinned) color else color.copy(alpha = 0.6f)
+        rotateDraw(40f, Offset(w / 2f, h / 2f)) {
+            val bodyTop = h * 0.06f
+            val flange = h * 0.52f
+            drawRoundRect(
+                color = c,
+                topLeft = Offset(w * 0.34f, bodyTop),
+                size = Size(w * 0.32f, flange - bodyTop),
+                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                style = if (pinned) Fill else Stroke(width = sw)
+            )
+            drawLine(c, Offset(w * 0.2f, flange), Offset(w * 0.8f, flange), sw, StrokeCap.Round)
+            drawLine(c, Offset(w * 0.5f, flange), Offset(w * 0.5f, h * 0.97f), sw, StrokeCap.Round)
+        }
+    }
+}
+
 @Composable
 private fun NotifRow(
     d: DNotif,
-    selected: Boolean,
+    bodySel: Boolean,
+    actSel: Boolean,
+    curSub: Int,
     pal: Palette,
-    hlBrush: Brush,
     rowMod: Modifier,
+    hl: HlCtl?,
+    reply: ReplyCtl,
     onClick: (NotifItem) -> Unit,
     onDismiss: (NotifItem) -> Unit
 ) {
     val ctx = LocalContext.current
-    val fg = if (selected) pal.highlightFg else pal.screenFg
+    val fg = if (bodySel) pal.highlightFg else pal.screenFg
+    val afg = if (actSel) pal.highlightFg else pal.screenFg
     val startPad = if (d.depth > 1) 38.dp else 24.dp
-    var replyFor by remember { mutableIntStateOf(-1) }
+    val replyFor = if (reply.key == d.key) reply.idx else -1
     var replyText by remember { mutableStateOf("") }
     val fr = remember { FocusRequester() }
+    val pinned = NotifStore.isPinned(d.n.key)
     LaunchedEffect(replyFor) {
         if (replyFor >= 0) {
             try {
@@ -1402,12 +1620,13 @@ private fun NotifRow(
             }
         }
     }
+    // rowMod đã vẽ vạch xanh phía sau; các dòng con để trong suốt
     Column(rowMod) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
-                .then(if (selected) Modifier.background(hlBrush) else Modifier)
+                .onSizeChanged { hl?.setBody(d.key, it.height) }
                 .clickable { onClick(d.n) }
                 .padding(start = startPad, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1433,6 +1652,14 @@ private fun NotifRow(
                     )
                 }
             }
+            // nút ghim (cạnh nút ✕): nhấn để ghim / bỏ ghim
+            PinIcon(
+                pinned = pinned,
+                color = fg,
+                modifier = Modifier
+                    .clickable { NotifStore.togglePin(d.n.key) }
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
+            )
             if (d.n.clearable) {
                 Text(
                     "✕",
@@ -1440,7 +1667,7 @@ private fun NotifRow(
                     fontSize = 14.sp,
                     modifier = Modifier
                         .clickable { onDismiss(d.n) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
                 )
             }
         }
@@ -1449,6 +1676,7 @@ private fun NotifRow(
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { hl?.setAct(d.key, it.height) }
                     .padding(start = startPad - 8.dp, end = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1458,21 +1686,41 @@ private fun NotifRow(
                             Modifier
                                 .width(1.dp)
                                 .height(16.dp)
-                                .background(pal.screenFg.copy(alpha = 0.25f))
+                                .background(afg.copy(alpha = 0.25f))
                         )
+                    }
+                    // bubble nổi (cùng màu / độ nổi với banner "Apps") quanh nút đang trỏ tới;
+                    // chỉ hiện khi thông báo có từ 2 nút trở lên
+                    val bubbled = curSub == i && d.n.actions.size >= 2
+                    val bubbleShape = RoundedCornerShape(16.dp)
+                    val bubbleMod = if (bubbled) {
+                        Modifier
+                            .shadow(2.dp, bubbleShape)
+                            .clip(bubbleShape)
+                            .background(Brush.verticalGradient(listOf(pal.headerTop, pal.headerBottom)))
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.05f))
+                                ),
+                                bubbleShape
+                            )
+                    } else {
+                        Modifier
                     }
                     Text(
                         a.title,
-                        color = pal.screenFg,
+                        color = if (bubbled) pal.screenFg else afg,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f, fill = false)
+                            .then(bubbleMod)
                             .clickable {
                                 if (a.remote != null) {
-                                    replyFor = if (replyFor == i) -1 else i
+                                    reply.toggle(d.key, i)
                                 } else {
                                     sendPending(ctx, a.pi)
                                 }
@@ -1519,7 +1767,7 @@ private fun NotifRow(
                         .clickable {
                             sendReply(ctx, d.n.actions[replyFor], replyText)
                             replyText = ""
-                            replyFor = -1
+                            reply.close()
                         }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
@@ -1571,6 +1819,8 @@ fun describe(a: BtnAction?): String {
         "page" -> "Trang: " + a.label
         "search" -> "Tìm kiếm"
         "checkall" -> "Mở tất cả thông báo"
+        "dismiss1" -> "Tắt thông báo đang trỏ (✕)"
+        "dismissall" -> "Tắt tất cả thông báo (trừ đã ghim)"
         "app" -> "App: " + a.label
         "shortcut" -> "Shortcut: " + a.label
         else -> "Không"
@@ -1627,6 +1877,8 @@ fun ActionPicker(
             PickItem("Cuộn xuống 1 trang") { onPick(BtnAction("pgdn", "", "▶▶")) },
             PickItem("Cài đặt (MENU)") { onPick(BtnAction("settings", "", "MENU")) },
             PickItem("Mở tất cả thông báo (nhãn vẫn là MENU)") { onPick(BtnAction("checkall", "", "MENU")) },
+            PickItem("Tắt thông báo đang trỏ (icon ✕)") { onPick(BtnAction("dismiss1", "", "@dismiss1")) },
+            PickItem("Tắt tất cả thông báo (icon 3 gạch)") { onPick(BtnAction("dismissall", "", "@dismissall")) },
             PickItem("Không làm gì") { onPick(BtnAction("none", "", "")) }
         )
     }

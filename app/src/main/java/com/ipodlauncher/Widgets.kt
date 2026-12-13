@@ -43,11 +43,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.launch
 
 /** View widget: nền trong suốt / đổi màu chữ / ẩn chữ trùng tên app hoặc tên widget. */
 class StyledHostView(ctx: Context) : AppWidgetHostView(ctx) {
@@ -132,6 +135,8 @@ fun WidgetPage(
     var edit by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     val density = LocalDensity.current.density
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
         env.onWidgetReady = { id ->
@@ -154,6 +159,7 @@ fun WidgetPage(
                 title = "Widgets",
                 pal = pal,
                 onLongPress = onSettings,
+                onTap = { scope.launch { scrollState.animateScrollTo(0) } },
                 leading = {
                     Text(
                         "+",
@@ -180,7 +186,7 @@ fun WidgetPage(
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(10.dp)
         ) {
             if (items.isEmpty()) {
@@ -200,6 +206,7 @@ fun WidgetPage(
                         env = env,
                         item = item,
                         ws = ws,
+                        pal = pal,
                         edit = edit,
                         onHeight = { nh ->
                             val n = items.map { if (it.id == item.id) it.copy(heightDp = nh) else it }
@@ -236,6 +243,7 @@ private fun WidgetItemView(
     env: MainActivity,
     item: WidgetItem,
     ws: WidgetStyle,
+    pal: Palette,
     edit: Boolean,
     onHeight: (Int) -> Unit,
     onRemove: () -> Unit
@@ -256,6 +264,8 @@ private fun WidgetItemView(
         return
     }
     val shape = RoundedCornerShape(ws.radius.dp)
+    // Nền trong suốt: chữ ngược màu với nền màn hình (nền sáng -> chữ tối, nền tối -> chữ sáng)
+    val textArgb = if (ws.autoText) pal.screenFg.toArgb() else ws.textColor
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
@@ -264,14 +274,14 @@ private fun WidgetItemView(
     ) {
         val w = maxWidth.value.toInt()
         val h = item.heightDp
-        key(ws.transparent, ws.textColor, ws.hideLabel) {
+        key(ws.transparent, textArgb, ws.hideLabel) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { c ->
                     val v = env.widgetHost.createView(c, item.id, info) as StyledHostView
                     v.setStyle(
                         ws.transparent,
-                        ws.textColor,
+                        textArgb,
                         if (ws.hideLabel) widgetLabels(c, info) else emptySet()
                     )
                     v

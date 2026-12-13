@@ -12,8 +12,8 @@ android {
         applicationId = "com.ipodlauncher"
         minSdk = 31
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.2.1"
+        versionCode = 16
+        versionName = "0.3.0"
     }
 
     signingConfigs {

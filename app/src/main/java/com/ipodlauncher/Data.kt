@@ -218,7 +218,9 @@ data class WidgetStyle(
     val radius: Int,
     val transparent: Boolean,
     val textColor: Int,
-    val hideLabel: Boolean = false
+    val hideLabel: Boolean = false,
+    /** true: khi nền trong suốt, chữ widget tự lấy màu ngược với nền (cùng màu chữ của màn hình). */
+    val autoText: Boolean = true
 )
 
 data class WidgetItem(val id: Int, val heightDp: Int)
@@ -248,7 +250,8 @@ class Prefs(ctx: Context) {
         radius = sp.getInt("w_radius", 20),
         transparent = sp.getBoolean("w_transp", false),
         textColor = sp.getInt("w_color", 0xFFFFFFFF.toInt()),
-        hideLabel = sp.getBoolean("w_hide_label", false)
+        hideLabel = sp.getBoolean("w_hide_label", false),
+        autoText = sp.getBoolean("w_auto_text", true)
     )
 
     fun saveWidgetStyle(s: WidgetStyle) {
@@ -257,6 +260,7 @@ class Prefs(ctx: Context) {
             .putBoolean("w_transp", s.transparent)
             .putInt("w_color", s.textColor)
             .putBoolean("w_hide_label", s.hideLabel)
+            .putBoolean("w_auto_text", s.autoText)
             .apply()
     }
 

@@ -1,5 +1,6 @@
 package com.ipodlauncher
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -53,11 +55,13 @@ fun ClickWheel(
     haptics: Haptics,
     onStep: (Int) -> Unit,
     onButton: (Int) -> Unit,
-    onCenter: () -> Unit
+    onCenter: () -> Unit,
+    onCenterLong: () -> Unit = {}
 ) {
     val uStep = rememberUpdatedState(onStep)
     val uButton = rememberUpdatedState(onButton)
     val uCenter = rememberUpdatedState(onCenter)
+    val uCenterLong = rememberUpdatedState(onCenterLong)
     val scope = rememberCoroutineScope()
     val tm = rememberTextMeasurer()
 
@@ -99,18 +103,52 @@ fun ClickWheel(
                     var last = ang(down.position)
                     var acc = 0f
                     var rotated = false
+                    var longFired = false
+                    var longDone = false
+                    var lastPos = down.position
+                    val inCenter = dist0 < r * CENTER_FRAC
+                    val t0 = SystemClock.uptimeMillis()
                     val n0 = nrm(down.position)
                     tilt(n0.x, n0.y, true)
-                    if (dist0 < r * CENTER_FRAC) {
+                    if (inCenter) {
                         scope.launch { depth.animateTo(1f, tween(70)) }
                     }
                     try {
                         while (true) {
-                            val ev = awaitPointerEvent()
+                            // nhấn giữ nút giữa (không xoay) => onCenterLong
+                            val canLong = inCenter && !rotated && !longDone
+                            val ev = if (canLong) {
+                                val left = viewConfiguration.longPressTimeoutMillis - (SystemClock.uptimeMillis() - t0)
+                                if (left <= 0L) {
+                                    null
+                                } else {
+                                    try {
+                                        withTimeout(left) { awaitPointerEvent() }
+                                    } catch (e: PointerEventTimeoutCancellationException) {
+                                        null
+                                    }
+                                }
+                            } else {
+                                awaitPointerEvent()
+                            }
+                            if (ev == null) {
+                                longDone = true
+                                if ((lastPos - c).getDistance() < r * CENTER_FRAC) {
+                                    longFired = true
+                                    haptics.click()
+                                    uCenterLong.value()
+                                }
+                                continue
+                            }
                             val ch = ev.changes.first()
                             if (!ch.pressed) break
+                            lastPos = ch.position
                             val nn = nrm(ch.position)
                             tilt(nn.x, nn.y, true)
+                            if (longFired) {
+                                ch.consume()
+                                continue
+                            }
                             if ((ch.position - c).getDistance() < r * CENTER_FRAC * 0.6f) continue
                             val a = ang(ch.position)
                             var d = a - last
@@ -132,9 +170,9 @@ fun ClickWheel(
                         scope.launch { depth.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 500f)) }
                     }
 
-                    if (!rotated) {
+                    if (!rotated && !longFired) {
                         haptics.click()
-                        if (dist0 < r * CENTER_FRAC) {
+                        if (inCenter) {
                             uCenter.value()
                         } else if (abs(d0.x) > abs(d0.y)) {
                             if (d0.x < 0) uButton.value(1) else uButton.value(2)
@@ -343,6 +381,30 @@ fun ClickWheel(
                         strokeWidth = sw,
                         cap = StrokeCap.Round
                     )
+                    return
+                }
+                if (t == "@dismiss1") {
+                    // dấu X: dismiss 1 thông báo đang trỏ
+                    val cx = c.x + qx * big
+                    val cy = c.y + qy * big
+                    val e = 6.dp.toPx()
+                    val sw = 2.2.dp.toPx()
+                    drawLine(labelColor, Offset(cx - e, cy - e), Offset(cx + e, cy + e), sw, StrokeCap.Round)
+                    drawLine(labelColor, Offset(cx - e, cy + e), Offset(cx + e, cy - e), sw, StrokeCap.Round)
+                    return
+                }
+                if (t == "@dismissall") {
+                    // 3 gạch ngang lệch bậc: dismiss toàn bộ thông báo
+                    val cx = c.x + qx * big
+                    val cy = c.y + qy * big
+                    val sw = 2.2.dp.toPx()
+                    val len = 9.dp.toPx()
+                    val step = 2.dp.toPx()
+                    val gap = 4.dp.toPx()
+                    for (k in -1..1) {
+                        val x0 = cx - len / 2f + k * step
+                        drawLine(labelColor, Offset(x0, cy + k * gap), Offset(x0 + len, cy + k * gap), sw, StrokeCap.Round)
+                    }
                     return
                 }
                 val lay = tm.measure(

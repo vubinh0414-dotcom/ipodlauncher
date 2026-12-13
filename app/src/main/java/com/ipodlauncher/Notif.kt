@@ -7,6 +7,7 @@ import android.app.RemoteInput
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -66,14 +67,71 @@ object NotifStore {
     var byPkg by mutableStateOf<Map<String, List<NotifItem>>>(emptyMap())
         private set
 
+    /** Khoá (sbn.key) của các thông báo đã ghim; lưu bền trong prefs "launcher". */
+    var pinned by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    private var sp: SharedPreferences? = null
+
+    fun initPins(ctx: Context) {
+        if (sp != null) return
+        val p = ctx.applicationContext.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+        sp = p
+        pinned = (p.getString("pinned_notifs", "") ?: "").split("\n").filter { it.isNotBlank() }.toSet()
+    }
+
+    private fun savePins() {
+        sp?.edit()?.putString("pinned_notifs", pinned.joinToString("\n"))?.apply()
+    }
+
+    fun isPinned(key: String): Boolean = pinned.contains(key)
+
+    fun togglePin(key: String) {
+        pinned = if (pinned.contains(key)) pinned - key else pinned + key
+        savePins()
+    }
+
+    /** Bỏ ghim của những thông báo không còn tồn tại. */
+    fun prune(active: Set<String>) {
+        if (pinned.isEmpty()) return
+        val keep = pinned.filter { active.contains(it) }.toSet()
+        if (keep.size != pinned.size) {
+            pinned = keep
+            savePins()
+        }
+    }
+
     fun set(m: Map<String, List<NotifItem>>) {
         byPkg = m
+    }
+
+    /** Danh sách theo app, thông báo đã ghim luôn nằm trên cùng (giữ nguyên thứ tự thời gian trong mỗi nhóm). */
+    fun sorted(): Map<String, List<NotifItem>> {
+        val pins = pinned
+        val m = byPkg
+        if (pins.isEmpty()) return m
+        return m.mapValues { (_, l) ->
+            if (l.any { pins.contains(it.key) }) l.filter { pins.contains(it.key) } + l.filter { !pins.contains(it.key) } else l
+        }
+    }
+
+    /** Tắt 1 thông báo (bỏ qua nếu đã ghim hoặc không tắt được). */
+    fun dismiss(n: NotifItem): Boolean {
+        if (!n.clearable || pinned.contains(n.key)) return false
+        NotifService.cancel(n.key)
+        return true
+    }
+
+    /** Tắt mọi thông báo đang hiện trong launcher, trừ thông báo đã ghim. */
+    fun dismissAll() {
+        for (l in byPkg.values) for (n in l) dismiss(n)
     }
 }
 
 class NotifService : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
+        Handler(Looper.getMainLooper()).post { NotifStore.initPins(applicationContext) }
         refresh()
     }
 
@@ -119,7 +177,12 @@ class NotifService : NotificationListenerService() {
             )
         }
         for (l in map.values) l.sortByDescending { it.time }
-        Handler(Looper.getMainLooper()).post { NotifStore.set(map) }
+        val activeKeys = list.map { it.key }.toSet()
+        Handler(Looper.getMainLooper()).post {
+            NotifStore.initPins(applicationContext)
+            NotifStore.set(map)
+            NotifStore.prune(activeKeys)
+        }
     }
 
     companion object {

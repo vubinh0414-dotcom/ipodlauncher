@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
         widgetHost = LauncherWidgetHost(applicationContext, 1024)
         enableEdgeToEdge()
         val prefs = Prefs(this)
+        NotifStore.initPins(this)
         setContent {
             var apps by remember { mutableStateOf(emptyList<AppInfo>()) }
             val r = refresh

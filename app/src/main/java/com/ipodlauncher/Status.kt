@@ -164,7 +164,7 @@ fun StatusIcons(color: Color) {
     val bat by rememberBattery()
     val net by rememberNet()
     Row(
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(end = 8.dp)
     ) {
@@ -174,34 +174,40 @@ fun StatusIcons(color: Color) {
     }
 }
 
-/** Sóng di động: 3 cột ở trên (SIM 1), hàng 4 chấm ở dưới (SIM 2). */
+/**
+ * Sóng di động: hàng trên = SIM 1 (tối đa 4 vạch tăng dần), hàng dưới = SIM 2 (tối đa 4 chấm).
+ * Căn lề trái, cùng bước cách cho mọi mức sóng; sóng yếu thì bên phải để trống.
+ */
 @Composable
 private fun SignalIcon(sim1: Int, sim2: Int, color: Color) {
-    Canvas(Modifier.size(width = 18.dp, height = 16.dp)) {
-        val w = size.width
-        val bw = 2.8.dp.toPx()
-        val gap = (w - bw * 3f) / 2f
-        val lit = ((sim1.coerceIn(0, 4)) * 3 + 2) / 4
-        val hs = floatArrayOf(5.dp.toPx(), 8.dp.toPx(), 11.dp.toPx())
-        for (i in 0 until 3) {
-            val x = i * (bw + gap)
-            val h = hs[i]
+    Canvas(Modifier.size(width = 13.dp, height = 11.dp)) {
+        val bw = 2.2.dp.toPx()
+        val pitch = 3.4.dp.toPx()
+        val two = sim2 >= 0
+        val base = if (two) 7.2.dp.toPx() else size.height - 0.5.dp.toPx()
+        val k = if (two) 1f else 1.3f
+        val hs = floatArrayOf(2.2.dp.toPx() * k, 3.8.dp.toPx() * k, 5.4.dp.toPx() * k, 7.2.dp.toPx() * k)
+        val l1 = sim1.coerceIn(0, 4)
+        for (i in 0 until 4) {
+            val lit = i < l1
+            if (!lit && !(l1 == 0 && i == 0)) continue
             drawRoundRect(
-                color = color.copy(alpha = if (i < lit) 1f else 0.35f),
-                topLeft = Offset(x, 11.dp.toPx() - h),
-                size = Size(bw, h),
-                cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx())
+                color = color.copy(alpha = if (lit) 1f else 0.35f),
+                topLeft = Offset(i * pitch, base - hs[i]),
+                size = Size(bw, hs[i]),
+                cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
             )
         }
-        if (sim2 >= 0) {
-            val litDots = sim2.coerceIn(0, 4)
-            val r = 1.4.dp.toPx()
-            val step = (w - r * 2f) / 3f
+        if (two) {
+            val l2 = sim2.coerceIn(0, 4)
+            val r = 1.1.dp.toPx()
             for (i in 0 until 4) {
+                val lit = i < l2
+                if (!lit && !(l2 == 0 && i == 0)) continue
                 drawCircle(
-                    color = color.copy(alpha = if (i < litDots) 1f else 0.35f),
+                    color = color.copy(alpha = if (lit) 1f else 0.35f),
                     radius = r,
-                    center = Offset(r + i * step, 14.dp.toPx())
+                    center = Offset(bw / 2f + i * pitch, size.height - r)
                 )
             }
         }
@@ -210,12 +216,13 @@ private fun SignalIcon(sim1: Int, sim2: Int, color: Color) {
 
 @Composable
 private fun WifiIcon(level: Int, color: Color) {
-    Canvas(Modifier.size(width = 17.dp, height = 14.dp)) {
+    Canvas(Modifier.size(width = 13.dp, height = 10.dp)) {
         val cx = size.width / 2f
-        val by = size.height - 1.5.dp.toPx()
-        val sw = 2.8.dp.toPx()
+        val by = size.height - 1.1.dp.toPx()
+        val sw = 1.8.dp.toPx()
+        val radii = floatArrayOf(3.0.dp.toPx(), 5.6.dp.toPx(), 8.2.dp.toPx())
         for (i in 1..3) {
-            val r = i * 4.4.dp.toPx()
+            val r = radii[i - 1]
             drawArc(
                 color = color.copy(alpha = if (i <= level + 1) 1f else 0.35f),
                 startAngle = 225f,
@@ -226,7 +233,7 @@ private fun WifiIcon(level: Int, color: Color) {
                 style = Stroke(width = sw, cap = StrokeCap.Round)
             )
         }
-        drawCircle(color = color, radius = 1.3.dp.toPx(), center = Offset(cx, by))
+        drawCircle(color = color, radius = 1.1.dp.toPx(), center = Offset(cx, by))
     }
 }
 
