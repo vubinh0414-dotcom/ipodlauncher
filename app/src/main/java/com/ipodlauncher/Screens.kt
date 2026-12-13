@@ -495,36 +495,48 @@ fun HomePage(
         hl.selKey = if (footerSelected) "footer" else selectedKey
         hl.selIdx = li
         hl.sub = selectedSub
-        val info = state.layoutInfo
-        val item = info.visibleItemsInfo.firstOrNull { it.index == li }
-        if (item == null) {
-            hl.fixed = false
-            val lastIdx = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val target = if (li > lastIdx) maxOf(0, li - info.visibleItemsInfo.size + 2) else li
-            state.animateScrollToItem(target)
-            return@LaunchedEffect
-        }
-        val r = hl.currentRect(state)
-        if (r == null) {
-            hl.fixed = false
-            return@LaunchedEffect
-        }
-        val vs = info.viewportStartOffset.toFloat()
-        val ve = info.viewportEndOffset.toFloat()
-        val delta = when {
-            r.bottom > ve -> r.bottom - ve
-            r.top < vs -> r.top - vs
-            else -> 0f
-        }
-        if (delta == 0f) {
-            hl.fixed = false
-            return@LaunchedEffect
-        }
-        hl.fixedTop = r.top - delta
-        hl.fixedH = r.bottom - r.top
-        hl.fixed = true
         try {
-            state.animateScrollBy(delta)
+            var guard = 0
+            while (guard++ < 4) {
+                val info = state.layoutInfo
+                val vis = info.visibleItemsInfo
+                if (vis.isEmpty()) break
+                val vs = info.viewportStartOffset.toFloat()
+                val ve = info.viewportEndOffset.toFloat()
+                val item = vis.firstOrNull { it.index == li }
+                if (item != null) {
+                    val r = hl.currentRect(state) ?: break
+                    val delta = when {
+                        r.bottom > ve -> r.bottom - ve
+                        r.top < vs -> r.top - vs
+                        else -> 0f
+                    }
+                    if (delta == 0f) break
+                    // vạch đứng yên ở vị trí cuối cùng (sát đáy / sát đỉnh), chỉ chữ + icon trôi
+                    hl.fixedTop = r.top - delta
+                    hl.fixedH = r.bottom - r.top
+                    hl.fixed = true
+                    val before = state.firstVisibleItemScrollOffset + state.firstVisibleItemIndex * 100000
+                    state.animateScrollBy(delta)
+                    val after = state.firstVisibleItemScrollOffset + state.firstVisibleItemIndex * 100000
+                    if (before == after) break // đã chạm đầu / cuối danh sách
+                } else {
+                    // dòng đang ngoài màn hình: ước lượng quãng cần trôi, vạch vẫn đứng yên ở mép
+                    val avg = vis.map { it.size }.average().toFloat().coerceAtLeast(1f)
+                    val down = li > vis.last().index
+                    val delta = if (down) {
+                        val l = vis.last()
+                        l.offset + l.size + (li - l.index) * avg - ve
+                    } else {
+                        val f = vis.first()
+                        f.offset - (f.index - li) * avg - vs
+                    }
+                    hl.fixedH = avg
+                    hl.fixedTop = if (down) ve - avg else vs
+                    hl.fixed = true
+                    state.animateScrollBy(delta)
+                }
+            }
         } finally {
             if (hl.runId == myId) hl.fixed = false
         }
@@ -1677,7 +1689,7 @@ private fun NotifRow(
                 Modifier
                     .fillMaxWidth()
                     .onSizeChanged { hl?.setAct(d.key, it.height) }
-                    .padding(start = startPad - 8.dp, end = 8.dp, bottom = 6.dp),
+                    .padding(start = startPad - 8.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 d.n.actions.forEachIndexed { i, a ->
