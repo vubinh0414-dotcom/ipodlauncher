@@ -1,6 +1,34 @@
 package com.ipodlauncher
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,11 +52,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-class MenuItem(val label: String, val onClick: () -> Unit)
+class MenuItem(val label: String, val sub: Boolean = false, val onClick: () -> Unit)
 
 /**
- * Menu nhấn giữ (giống One UI / Pixel): shortcut của app, thư mục, Home, thông tin, gỡ, ẩn.
- * kind: 0 = danh sách Home, 1 = All Apps, 2 = kết quả tìm kiếm.
+ * Menu nhấn giữ: bảng "Apps" thu nhỏ (cùng khung, thanh tiêu đề, dòng và vạch xanh highlight khi chạm).
+ * kind: 0 = danh sách Apps (Home), 1 = All Apps, 2 = kết quả tìm kiếm.
  */
 @Composable
 fun ItemMenu(
@@ -43,6 +71,8 @@ fun ItemMenu(
     onDismiss: () -> Unit
 ) {
     val ctx = LocalContext.current
+    val pal = LocalPalette.current
+    val wctl = LocalWidgetCtl.current
     var stage by remember { mutableStateOf("root") }
     var name by remember { mutableStateOf(if (target is DFolder) target.name else "") }
     val homeBase = homeLayout ?: defaultLayout(apps)
@@ -58,6 +88,7 @@ fun ItemMenu(
         if (app != null) loadShortcuts(ctx, app.component.packageName, app.user).take(4)
         else emptyList()
     }
+    val fieldFocus = remember { FocusRequester() }
 
     fun setCtx(n: Layout) {
         if (kind == 1) onAllLayout(n) else onHomeLayout(n)
@@ -72,6 +103,15 @@ fun ItemMenu(
         if (stage == "root") onDismiss() else stage = "root"
     }
 
+    fun confirmName() {
+        val n = if (name.isBlank()) "Thư mục" else name.trim()
+        if (stage == "newFolder" && app != null) {
+            done(ctxLayout.newFolder(n, app.key))
+        } else if (stage == "rename" && target is DFolder) {
+            done(ctxLayout.renameFolder(target.id, n))
+        }
+    }
+
     val items = ArrayList<MenuItem>()
     if (stage == "root") {
         if (app != null) {
@@ -81,6 +121,23 @@ fun ItemMenu(
                     startShortcutFor(ctx, app.component.packageName, sc.first, app.user)
                     onDismiss()
                 })
+            }
+            // 2) widget của app (ẩn dưới app, bung ra khi bấm nút tròn)
+            if (wctl != null) {
+                items.add(MenuItem("Thêm widget…") {
+                    onDismiss()
+                    wctl.requestAdd(app)
+                })
+                val ws = wctl.byApp[app.nkey].orEmpty()
+                for ((i, w) in ws.withIndex()) {
+                    val sfx = if (ws.size > 1) " " + (i + 1) else ""
+                    items.add(MenuItem("Widget$sfx cao hơn") { wctl.resize(w.id, 40) })
+                    items.add(MenuItem("Widget$sfx thấp hơn") { wctl.resize(w.id, -40) })
+                    items.add(MenuItem("Xoá widget$sfx") {
+                        wctl.remove(w.id)
+                        onDismiss()
+                    })
+                }
             }
             val onHome = homeBase.homeKeys().contains(app.key)
             if (kind == 0) {
@@ -108,8 +165,8 @@ fun ItemMenu(
                 }
             }
             if (kind != 2) {
-                items.add(MenuItem("Thêm vào thư mục…") { stage = "pickFolder" })
-                items.add(MenuItem("Tạo thư mục mới…") {
+                items.add(MenuItem("Thêm vào thư mục…", true) { stage = "pickFolder" })
+                items.add(MenuItem("Tạo thư mục mới…", true) {
                     name = ""
                     stage = "newFolder"
                 })
@@ -129,7 +186,7 @@ fun ItemMenu(
                 })
             }
         } else if (target is DFolder) {
-            items.add(MenuItem("Đổi tên…") { stage = "rename" })
+            items.add(MenuItem("Đổi tên…", true) { stage = "rename" })
             if (kind == 1) {
                 items.add(MenuItem("Thêm thư mục vào Home") {
                     onHomeLayout(homeBase.addFolderCopy(target.name, target.apps.map { it.key }))
@@ -152,52 +209,161 @@ fun ItemMenu(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        confirmButton = {
-            if (stage == "newFolder" || stage == "rename") {
-                TextButton(onClick = {
-                    val n = if (name.isBlank()) "Thư mục" else name.trim()
-                    if (stage == "newFolder" && app != null) {
-                        done(ctxLayout.newFolder(n, app.key))
-                    } else if (stage == "rename" && target is DFolder) {
-                        done(ctxLayout.renameFolder(target.id, n))
-                    }
-                }) { Text("OK") }
+    val isField = stage == "newFolder" || stage == "rename"
+    LaunchedEffect(isField) {
+        if (isField) {
+            try {
+                fieldFocus.requestFocus()
+            } catch (_: Exception) {
             }
-        },
-        dismissButton = {
-            TextButton(onClick = { back() }) {
-                Text(if (stage == "root") "Đóng" else "‹ Quay lại")
-            }
-        },
-        text = {
-            if (stage == "newFolder" || stage == "rename") {
-                TextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    singleLine = true,
-                    placeholder = { Text("Tên thư mục") },
-                    keyboardOptions = KeyboardOptions.Default
-                )
-            } else {
-                LazyColumn(Modifier.height(if (items.size > 6) 340.dp else (items.size * 50 + 8).dp)) {
-                    itemsIndexed(items) { _, m ->
-                        Text(
-                            m.label,
-                            modifier = Modifier
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { back() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { onDismiss() },
+            contentAlignment = Alignment.Center
+        ) {
+            val bodyH = if (isField) 124 else (items.size * 44).coerceIn(44, 352)
+            ScreenFrame(
+                pal = pal,
+                modifier = Modifier
+                    .fillMaxWidth(0.84f)
+                    .height((40 + 1 + bodyH).dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { },
+                header = {
+                    ScreenHeader(
+                        title = title,
+                        pal = pal,
+                        onLongPress = {},
+                        leading = {
+                            if (stage != "root") {
+                                Text(
+                                    "‹",
+                                    color = pal.screenFg,
+                                    fontSize = 26.sp,
+                                    modifier = Modifier
+                                        .clickable { back() }
+                                        .padding(horizontal = 16.dp, vertical = 0.dp)
+                                )
+                            } else if (app != null) {
+                                Image(
+                                    bitmap = app.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .padding(start = 12.dp)
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                )
+                            }
+                        },
+                        trailing = {
+                            Text(
+                                "✕",
+                                color = pal.screenFg.copy(alpha = 0.8f),
+                                fontSize = 16.sp,
+                                modifier = Modifier
+                                    .clickable { onDismiss() }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    )
+                }
+            ) {
+                if (isField) {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(14.dp)
+                    ) {
+                        Box(
+                            Modifier
                                 .fillMaxWidth()
-                                .clickable { m.onClick() }
-                                .padding(vertical = 13.dp, horizontal = 4.dp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pal.screenFg.copy(alpha = 0.10f))
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            if (name.isEmpty()) {
+                                Text(
+                                    "Tên thư mục",
+                                    color = pal.screenFg.copy(alpha = 0.45f),
+                                    fontSize = 15.sp
+                                )
+                            }
+                            BasicTextField(
+                                value = name,
+                                onValueChange = { name = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = pal.screenFg, fontSize = 15.sp),
+                                cursorBrush = SolidColor(pal.screenFg),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { confirmName() }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(fieldFocus)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Text(
+                                "OK",
+                                color = pal.highlight,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clickable { confirmName() }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        itemsIndexed(items) { _, m -> MenuRow(m, pal) }
                     }
                 }
             }
         }
-    )
+    }
+}
+
+/** Một dòng của menu mini: cao bằng dòng app, khi chạm hiện vạch xanh highlight như danh sách Apps. */
+@Composable
+private fun MenuRow(m: MenuItem, pal: Palette) {
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val fg = if (pressed) pal.highlightFg else pal.screenFg
+    val hl = Brush.verticalGradient(listOf(lerp(pal.highlight, Color.White, 0.18f), pal.highlight))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .then(if (pressed) Modifier.background(hl) else Modifier)
+            .clickable(interactionSource = src, indication = null) { m.onClick() }
+            .padding(start = 16.dp, end = if (m.sub) 4.dp else 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            m.label,
+            color = fg,
+            fontSize = 16.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (m.sub) Chevron(fg.copy(alpha = 0.6f), false)
+    }
 }
 
 @Composable

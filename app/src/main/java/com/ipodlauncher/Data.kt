@@ -223,7 +223,8 @@ data class WidgetStyle(
     val autoText: Boolean = true
 )
 
-data class WidgetItem(val id: Int, val heightDp: Int)
+/** appKey = AppInfo.nkey của app mà widget này được gắn vào (ẩn dưới app, bung ra khi bấm nút tròn). */
+data class WidgetItem(val id: Int, val heightDp: Int, val appKey: String = "")
 
 data class ThemeState(
     val auto: Boolean,
@@ -271,12 +272,12 @@ class Prefs(ctx: Context) {
             val p = it.split(":")
             val id = p.getOrNull(0)?.toIntOrNull()
             val h = p.getOrNull(1)?.toIntOrNull()
-            if (id != null && h != null) WidgetItem(id, h) else null
+            if (id != null && h != null) WidgetItem(id, h, p.getOrNull(2) ?: "") else null
         }
     }
 
     fun saveWidgets(l: List<WidgetItem>) {
-        sp.edit().putString("widgets", l.joinToString(";") { it.id.toString() + ":" + it.heightDp }).apply()
+        sp.edit().putString("widgets", l.joinToString(";") { it.id.toString() + ":" + it.heightDp + ":" + it.appKey }).apply()
     }
 
     fun layout(name: String): Layout? {

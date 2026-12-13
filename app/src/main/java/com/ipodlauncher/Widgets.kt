@@ -11,6 +11,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.view.MotionEvent
 import android.view.View
+import android.widget.Toast
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.BaseAdapter
@@ -50,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -183,162 +185,145 @@ class LauncherWidgetHost(ctx: Context, id: Int) : AppWidgetHost(ctx, id) {
     ): AppWidgetHostView = StyledHostView(context)
 }
 
+val LocalWidgetCtl = staticCompositionLocalOf<WidgetCtl?> { null }
+val LocalWidgetStyle = staticCompositionLocalOf { WidgetStyle(20, false, 0xFFFFFFFF.toInt()) }
+val LocalPalette = staticCompositionLocalOf { makePalette(Color(0xFF74747E), true) }
+
+/**
+ * Quản lý widget gắn vào từng app (không còn trang Widgets riêng):
+ * widget ẩn dưới app như thư mục, chỉ hiện khi bấm nút tròn của app.
+ */
+class WidgetCtl(private val env: MainActivity, private val prefs: Prefs) {
+    var items by mutableStateOf(prefs.widgets())
+        private set
+
+    /** App đang cần chọn widget (khi app có nhiều hơn 1 widget để chọn). */
+    var pickerFor by mutableStateOf<AppInfo?>(null)
+
+    private var pendingKey: String? = null
+
+    init {
+        // widget từ trang Widgets cũ (không thuộc app nào) thì dọn đi
+        val drop = items.filter { it.appKey.isEmpty() }
+        if (drop.isNotEmpty()) {
+            for (w in drop) {
+                try {
+                    env.widgetHost.deleteAppWidgetId(w.id)
+                } catch (_: Exception) {
+                }
+            }
+            items = items.filter { it.appKey.isNotEmpty() }
+            prefs.saveWidgets(items)
+        }
+    }
+
+    val byApp: Map<String, List<WidgetItem>>
+        get() = items.groupBy { it.appKey }
+
+    fun providersFor(app: AppInfo): List<AppWidgetProviderInfo> =
+        try {
+            env.widgetMgr.installedProviders.filter { it.provider.packageName == app.component.packageName }
+        } catch (e: Exception) {
+            emptyList()
+        }
+
+    fun requestAdd(app: AppInfo) {
+        val ps = providersFor(app)
+        when {
+            ps.isEmpty() -> Toast.makeText(env, "App này không có widget", Toast.LENGTH_SHORT).show()
+            ps.size == 1 -> start(app, ps[0])
+            else -> pickerFor = app
+        }
+    }
+
+    fun start(app: AppInfo, info: AppWidgetProviderInfo) {
+        pendingKey = app.nkey
+        pickerFor = null
+        env.startAddWidget(info)
+    }
+
+    fun onReady(id: Int) {
+        val k = pendingKey
+        if (k == null) {
+            try {
+                env.widgetHost.deleteAppWidgetId(id)
+            } catch (_: Exception) {
+            }
+            return
+        }
+        pendingKey = null
+        val info = env.widgetMgr.getAppWidgetInfo(id)
+        val h = if (info != null) (info.minHeight / env.resources.displayMetrics.density).toInt().coerceIn(80, 400) else 160
+        val n = items + WidgetItem(id, h, k)
+        items = n
+        prefs.saveWidgets(n)
+    }
+
+    fun resize(id: Int, delta: Int) {
+        val n = items.map { if (it.id == id) it.copy(heightDp = (it.heightDp + delta).coerceIn(80, 600)) else it }
+        items = n
+        prefs.saveWidgets(n)
+    }
+
+    fun remove(id: Int) {
+        try {
+            env.widgetHost.deleteAppWidgetId(id)
+        } catch (_: Exception) {
+        }
+        val n = items.filter { it.id != id }
+        items = n
+        prefs.saveWidgets(n)
+    }
+}
+
+/** Dòng widget trong danh sách app (nằm dưới app / thông báo của app). */
 @Composable
-fun WidgetPage(
-    pal: Palette,
-    env: MainActivity,
-    prefs: Prefs,
-    ws: WidgetStyle,
-    onSettings: () -> Unit
-) {
-    var items by remember { mutableStateOf(prefs.widgets()) }
-    var edit by remember { mutableStateOf(false) }
-    var showPicker by remember { mutableStateOf(false) }
-    val density = LocalDensity.current.density
-    val scrollState = rememberScrollState()
-    val scope = rememberCoroutineScope()
-
-    DisposableEffect(Unit) {
-        env.onWidgetReady = { id ->
-            val info = env.widgetMgr.getAppWidgetInfo(id)
-            val h = if (info != null) (info.minHeight / density).toInt().coerceIn(80, 400) else 160
-            val n = items + WidgetItem(id, h)
-            items = n
-            prefs.saveWidgets(n)
-        }
-        onDispose { env.onWidgetReady = null }
-    }
-
-    ScreenFrame(
-        pal = pal,
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        header = {
-            ScreenHeader(
-                title = "Widgets",
-                pal = pal,
-                onLongPress = onSettings,
-                onTap = { scope.launch { scrollState.animateScrollTo(0) } },
-                leading = {
-                    Text(
-                        "+",
-                        color = pal.screenFg,
-                        fontSize = 24.sp,
-                        modifier = Modifier
-                            .clickable { showPicker = true }
-                            .padding(horizontal = 14.dp, vertical = 2.dp)
-                    )
-                },
-                trailing = {
-                    Text(
-                        if (edit) "Xong" else "Sửa",
-                        color = pal.screenFg,
-                        fontSize = 14.sp,
-                        modifier = Modifier
-                            .clickable { edit = !edit }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
-                }
-            )
-        }
+fun WidgetRow(d: DWidget, rowMod: Modifier) {
+    val env = LocalContext.current as? MainActivity ?: return
+    val ws = LocalWidgetStyle.current
+    val pal = LocalPalette.current
+    val info = remember(d.w.id) { env.widgetMgr.getAppWidgetInfo(d.w.id) }
+    Box(
+        rowMod.padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(10.dp)
-        ) {
-            if (items.isEmpty()) {
-                Text(
-                    "Chưa có widget nào. Bấm + để thêm.",
-                    color = pal.screenFg.copy(alpha = 0.6f),
-                    fontSize = 15.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp)
-                )
-            }
-            items.forEach { item ->
-                key(item.id) {
-                    WidgetItemView(
-                        env = env,
-                        item = item,
-                        ws = ws,
-                        pal = pal,
-                        edit = edit,
-                        onHeight = { nh ->
-                            val n = items.map { if (it.id == item.id) it.copy(heightDp = nh) else it }
-                            items = n
-                            prefs.saveWidgets(n)
-                        },
-                        onRemove = {
-                            env.widgetHost.deleteAppWidgetId(item.id)
-                            val n = items.filter { it.id != item.id }
-                            items = n
-                            prefs.saveWidgets(n)
-                        }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
-            }
+        if (info == null) {
+            Text(
+                "Widget không còn tồn tại (xoá trong menu nhấn giữ của app)",
+                color = pal.screenFg.copy(alpha = 0.6f),
+                fontSize = 13.sp,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        } else {
+            WidgetHostBox(env, d.w.id, info, d.w.heightDp, ws, pal)
         }
-    }
-
-    if (showPicker) {
-        WidgetPicker(
-            env = env,
-            onPick = {
-                showPicker = false
-                env.startAddWidget(it)
-            },
-            onDismiss = { showPicker = false }
-        )
     }
 }
 
 @Composable
-private fun WidgetItemView(
+private fun WidgetHostBox(
     env: MainActivity,
-    item: WidgetItem,
+    id: Int,
+    info: AppWidgetProviderInfo,
+    heightDp: Int,
     ws: WidgetStyle,
-    pal: Palette,
-    edit: Boolean,
-    onHeight: (Int) -> Unit,
-    onRemove: () -> Unit
+    pal: Palette
 ) {
-    val info = remember(item.id) { env.widgetMgr.getAppWidgetInfo(item.id) }
-    if (info == null) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Widget không còn tồn tại", modifier = Modifier.weight(1f), fontSize = 14.sp)
-            Text("✕", modifier = Modifier
-                .clickable { onRemove() }
-                .padding(8.dp))
-        }
-        return
-    }
     val shape = RoundedCornerShape(ws.radius.dp)
     // Nền trong suốt: chữ ngược màu với nền màn hình (nền sáng -> chữ tối, nền tối -> chữ sáng)
     val textArgb = if (ws.autoText) pal.screenFg.toArgb() else ws.textColor
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .height(item.heightDp.dp)
+            .height(heightDp.dp)
             .clip(shape)
     ) {
         val w = maxWidth.value.toInt()
-        val h = item.heightDp
+        val h = heightDp
         key(ws.transparent, textArgb, ws.hideLabel) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { c ->
-                    val v = env.widgetHost.createView(c, item.id, info) as StyledHostView
+                    val v = env.widgetHost.createView(c, id, info) as StyledHostView
                     v.setStyle(
                         ws.transparent,
                         textArgb,
@@ -349,33 +334,7 @@ private fun WidgetItemView(
                 update = { v -> v.updateAppWidgetSize(Bundle(), w, h, w, h) }
             )
         }
-        if (edit) {
-            Row(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black.copy(alpha = 0.55f)),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                EditBtn("−") { onHeight((item.heightDp - 40).coerceAtLeast(80)) }
-                EditBtn("+") { onHeight((item.heightDp + 40).coerceAtMost(600)) }
-                EditBtn("✕") { onRemove() }
-            }
-        }
     }
-}
-
-@Composable
-private fun EditBtn(text: String, onClick: () -> Unit) {
-    Text(
-        text,
-        color = Color.White,
-        fontSize = 18.sp,
-        modifier = Modifier
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-    )
 }
 
 private fun loadWidgetPreview(ctx: Context, p: AppWidgetProviderInfo, dpi: Int): ImageBitmap? = try {
@@ -393,18 +352,16 @@ private fun loadWidgetPreview(ctx: Context, p: AppWidgetProviderInfo, dpi: Int):
 }
 
 @Composable
-private fun WidgetPicker(
-    env: MainActivity,
+fun WidgetPicker(
+    providers: List<AppWidgetProviderInfo>,
     onPick: (AppWidgetProviderInfo) -> Unit,
     onDismiss: () -> Unit
 ) {
     val ctx = LocalContext.current
     val pm = ctx.packageManager
     val dpi = ctx.resources.displayMetrics.densityDpi
-    val providers = remember {
-        env.widgetMgr.installedProviders.sortedBy {
-            appLabelOf(pm, it).lowercase() + it.loadLabel(pm).lowercase()
-        }
+    val sorted = remember(providers) {
+        providers.sortedBy { appLabelOf(pm, it).lowercase() + it.loadLabel(pm).lowercase() }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -413,7 +370,7 @@ private fun WidgetPicker(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Huỷ") } },
         text = {
             LazyColumn(Modifier.height(480.dp)) {
-                itemsIndexed(providers) { _, p ->
+                itemsIndexed(sorted) { _, p ->
                     val preview = remember(p) { loadWidgetPreview(ctx, p, dpi) }
                     Column(
                         Modifier

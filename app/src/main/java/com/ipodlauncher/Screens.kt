@@ -6,6 +6,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -14,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -123,7 +125,8 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
     val baseInt = if (dark) ts.darkBase else ts.lightBase
     var buttons by remember { mutableStateOf(List(4) { prefs.button(it) }) }
     val pal = remember(baseInt, dark) { makePalette(Color(baseInt), dark) }
-    val pager = rememberPagerState(initialPage = 1) { 3 }
+    var mode by remember { mutableIntStateOf(0) } // 0 = Apps, 1 = All Apps (trượt ngang trên thanh tiêu đề)
+    val wctl = remember { WidgetCtl(env, prefs) }
     val scope = rememberCoroutineScope()
     var showSettings by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
@@ -162,8 +165,13 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
         if (env.homeTick > 0) {
             searching = false
             showSettings = false
-            if (pager.currentPage != 1) pager.animateScrollToPage(1)
+            mode = 0
         }
+    }
+
+    DisposableEffect(wctl) {
+        env.onWidgetReady = { id -> wctl.onReady(id) }
+        onDispose { env.onWidgetReady = null }
     }
 
     // Hiệu ứng thu về khi quay lại launcher sau khi mở app
@@ -208,9 +216,7 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
         }
     }
 
-    BackHandler(enabled = pager.currentPage != 1 && !searching) {
-        scope.launch { pager.animateScrollToPage(1) }
-    }
+    BackHandler(enabled = mode != 0 && !searching) { mode = 0 }
     BackHandler(enabled = searching) { searching = false }
     BackHandler(enabled = showSettings) { showSettings = false }
 
@@ -219,9 +225,8 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
             "settings" -> showSettings = true
             "search" -> {
                 searching = true
-                scope.launch { if (pager.currentPage != 1) pager.animateScrollToPage(1) }
             }
-            "page" -> scope.launch { pager.animateScrollToPage(a.arg.toIntOrNull() ?: 1) }
+            "page" -> mode = if ((a.arg.toIntOrNull() ?: 1) == 2) 1 else 0
             "app" -> {
                 val target = apps.firstOrNull { it.key == a.arg }
                 if (target != null) {
@@ -256,54 +261,53 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
                 )
             }
     ) {
-        CompositionLocalProvider(LocalLauncher provides { a, r -> startLaunch(a, r) }) {
+        CompositionLocalProvider(
+            LocalLauncher provides { a, r -> startLaunch(a, r) },
+            LocalWidgetCtl provides wctl,
+            LocalWidgetStyle provides wstyle,
+            LocalPalette provides pal
+        ) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .systemBarsPadding()
                     .displayCutoutPadding()
             ) {
-                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
-                    when (page) {
-                        0 -> WidgetPage(pal, env, prefs, wstyle) { showSettings = true }
-                        1 -> HomePage(
-                            apps = apps,
-                            searchApps = visibleApps,
-                            layout = homeLayout,
-                            onLayout = { n ->
-                                homeLayout = n
-                                prefs.saveLayout("home", n)
-                            },
-                            pal = pal,
-                            buttons = buttons,
-                            fullscreen = fullscreen,
-                            searching = searching,
-                            onSearching = { searching = it },
-                            onAction = { runAction(it) },
-                            onSettings = { showSettings = true },
-                            onPanelRect = { panelRect = it }
-                        )
-                        else -> AllAppsPage(
-                            apps = visibleApps,
-                            pal = pal,
-                            homeLayout = homeLayout,
-                            onHomeLayout = { n ->
-                                homeLayout = n
-                                prefs.saveLayout("home", n)
-                            },
-                            allLayout = allLayout,
-                            onAllLayout = { n ->
-                                allLayout = n
-                                prefs.saveLayout("all", n)
-                            },
-                            onHide = { app ->
-                                hidden = hidden + app.key
-                                prefs.saveHidden(hidden)
-                            },
-                            onSettings = { showSettings = true }
-                        )
-                    }
-                }
+                HomePage(
+                    apps = apps,
+                    searchApps = visibleApps,
+                    layout = homeLayout,
+                    onLayout = { n ->
+                        homeLayout = n
+                        prefs.saveLayout("home", n)
+                    },
+                    allLayout = allLayout,
+                    onAllLayout = { n ->
+                        allLayout = n
+                        prefs.saveLayout("all", n)
+                    },
+                    onHide = { app ->
+                        hidden = hidden + app.key
+                        prefs.saveHidden(hidden)
+                    },
+                    mode = mode,
+                    onMode = { mode = it },
+                    pal = pal,
+                    buttons = buttons,
+                    fullscreen = fullscreen,
+                    searching = searching,
+                    onSearching = { searching = it },
+                    onAction = { runAction(it) },
+                    onSettings = { showSettings = true },
+                    onPanelRect = { panelRect = it }
+                )
+            }
+            wctl.pickerFor?.let { pa ->
+                WidgetPicker(
+                    providers = wctl.providersFor(pa),
+                    onPick = { wctl.start(pa, it) },
+                    onDismiss = { wctl.pickerFor = null }
+                )
             }
         }
 
@@ -397,6 +401,11 @@ fun HomePage(
     searchApps: List<AppInfo>,
     layout: Layout?,
     onLayout: (Layout?) -> Unit,
+    allLayout: Layout?,
+    onAllLayout: (Layout?) -> Unit,
+    onHide: (AppInfo) -> Unit,
+    mode: Int,
+    onMode: (Int) -> Unit,
     pal: Palette,
     buttons: List<BtnAction>,
     fullscreen: Boolean,
@@ -421,7 +430,13 @@ fun HomePage(
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     var listBounds by remember { mutableStateOf(Rect.Zero) }
     var menuTarget by remember { mutableStateOf<DItem?>(null) }
+    var selectMode by remember { mutableStateOf(false) }
+    var checked by remember { mutableStateOf(emptySet<String>()) }
+    var naming by remember { mutableStateOf(false) }
+    var folderName by remember { mutableStateOf("") }
     val notifs = NotifStore.sorted()
+    val wctl = LocalWidgetCtl.current
+    val widgetMap: Map<String, List<WidgetItem>> = wctl?.byApp ?: emptyMap()
 
     val searchEntries: List<ListEntry> = remember(searchApps, query, searching) {
         if (!searching) emptyList()
@@ -431,8 +446,12 @@ fun HomePage(
     val baseEntries = remember(apps, searchApps, layout) {
         entriesHome(if (layout == null) searchApps else apps, layout)
     }
-    val entries: List<ListEntry> = if (searching) searchEntries else floatNotified(baseEntries, notifs)
-    val display = buildDisplay(entries, expanded, notifs)
+    val allEntries = remember(searchApps, allLayout) { entriesAll(searchApps, allLayout) }
+    val entries: List<ListEntry> =
+        if (searching) searchEntries
+        else if (mode == 1) allEntries
+        else floatNotified(baseEntries, notifs)
+    val display = buildDisplay(entries, expanded, notifs, widgetMap)
     val selectable = display.filter { it is DApp || it is DFolder || it is DNotif }
 
     // Các điểm dừng của con trỏ: mỗi dòng 1 điểm; thông báo có nút chức năng thì thêm 1 điểm cho mỗi nút (trái -> phải)
@@ -479,9 +498,14 @@ fun HomePage(
             focusManager.clearFocus()
         }
     }
-    LaunchedEffect(query, searching) {
+    LaunchedEffect(query, searching, mode) {
         selected = 0
         state.scrollToItem(0)
+    }
+    LaunchedEffect(mode) {
+        expanded = emptySet()
+        selectMode = false
+        checked = emptySet()
     }
     LaunchedEffect(maxIndex) {
         if (maxIndex >= 0 && selected > maxIndex) selected = maxIndex
@@ -606,6 +630,7 @@ fun HomePage(
                 if (!l.isNullOrEmpty()) toggle(item.expandKey) else launchShown(item.app, selectedRect())
             }
             is DNotif -> if (st.sub >= 0) runNotifAction(item, st.sub) else openNotif(item.n)
+            is DWidget -> {}
         }
     }
 
@@ -620,6 +645,7 @@ fun HomePage(
             is DApp -> launchShown(item.app, selectedRect())
             is DNotif -> NotifStore.togglePin(item.n.key)
             is DFolder -> {}
+            is DWidget -> {}
         }
     }
 
@@ -689,10 +715,12 @@ fun HomePage(
     fun onDropItem(dragged: DItem, hoverKey: String?) {
         if (dragged !is DApp || hoverKey == null) return
         val h = display.firstOrNull { it.key == hoverKey } ?: return
-        val lay = layout ?: defaultLayout(searchApps)
+        val all = mode == 1
+        val lay = (if (all) allLayout else layout) ?: defaultLayout(searchApps)
+        val save: (Layout?) -> Unit = if (all) onAllLayout else onLayout
         when (h) {
-            is DApp -> onLayout(lay.mergeIntoFolder(h.app.key, dragged.app.key, "Thư mục"))
-            is DFolder -> onLayout(lay.addToFolder(h.id, dragged.app.key))
+            is DApp -> save(lay.mergeIntoFolder(h.app.key, dragged.app.key, "Thư mục"))
+            is DFolder -> save(lay.addToFolder(h.id, dragged.app.key))
             else -> {}
         }
     }
@@ -700,6 +728,54 @@ fun HomePage(
     val statusLead: @Composable () -> Unit = { StatusTime(pal.screenFg) }
     val statusTrail: @Composable () -> Unit = { StatusIcons(pal.screenFg) }
 
+    val cancelSelect: @Composable () -> Unit = {
+        Text(
+            "✕",
+            color = pal.screenFg,
+            fontSize = 18.sp,
+            modifier = Modifier
+                .clickable {
+                    selectMode = false
+                    checked = emptySet()
+                }
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+        )
+    }
+    val createFolderBtn: @Composable () -> Unit = {
+        Text(
+            "Tạo (" + checked.size + ")",
+            color = pal.screenFg,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clickable {
+                    if (checked.isNotEmpty()) {
+                        folderName = ""
+                        naming = true
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        )
+    }
+    val allTrail: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (fullscreen) StatusIcons(pal.screenFg)
+            Text(
+                "+",
+                color = pal.screenFg,
+                fontSize = 24.sp,
+                modifier = Modifier
+                    .clickable { selectMode = true }
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+            )
+        }
+    }
+    val hdrLeading: (@Composable () -> Unit)? =
+        if (mode == 1 && selectMode) cancelSelect else if (fullscreen) statusLead else null
+    val hdrTrailing: (@Composable () -> Unit)? =
+        if (mode == 1) (if (selectMode) createFolderBtn else allTrail) else if (fullscreen) statusTrail else null
+
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -713,7 +789,7 @@ fun HomePage(
                 .weight(1f),
             header = {
                 ScreenHeader(
-                    title = "Apps",
+                    title = if (mode == 1) "All Apps" else "Apps",
                     pal = pal,
                     onLongPress = onSettings,
                     onTap = { scrollTop() },
@@ -723,8 +799,9 @@ fun HomePage(
                     onSubmit = { submitSearch() },
                     onClose = { onSearching(false) },
                     focus = focus,
-                    leading = if (fullscreen) statusLead else null,
-                    trailing = if (fullscreen) statusTrail else null
+                    leading = hdrLeading,
+                    trailing = hdrTrailing,
+                    onSwipe = { d -> onMode(if (d > 0) 1 else 0) }
                 )
             }
         ) {
@@ -742,12 +819,22 @@ fun HomePage(
                 },
                 footer = footer,
                 onFooter = { doGoogle() },
+                widgets = widgetMap,
                 drag = if (searching) null else drag,
                 hl = hl,
                 reply = reply,
+                selectMode = selectMode && mode == 1,
+                checked = checked,
                 onTap = { item, r ->
                     when (item) {
-                        is DApp -> launchShown(item.app, r)
+                        is DApp -> {
+                            if (selectMode && mode == 1) {
+                                val k = item.app.key
+                                checked = if (checked.contains(k)) checked - k else checked + k
+                            } else {
+                                launchShown(item.app, r)
+                            }
+                        }
                         is DFolder -> toggle(item.expandKey)
                         else -> {}
                     }
@@ -784,166 +871,18 @@ fun HomePage(
         )
         Spacer(Modifier.height(10.dp))
     }
+    if (!searching) {
+        PageDots(mode, pal, Modifier.align(Alignment.TopCenter).padding(top = 4.dp))
+    }
+    }
 
     menuTarget?.let { t ->
         ItemMenu(
             target = t,
-            kind = if (searching) 2 else 0,
+            kind = if (searching) 2 else if (mode == 1) 1 else 0,
             apps = apps,
             homeLayout = layout,
             onHomeLayout = onLayout,
-            allLayout = null,
-            onAllLayout = {},
-            onHide = {},
-            onDismiss = { menuTarget = null }
-        )
-    }
-}
-
-@Composable
-fun AllAppsPage(
-    apps: List<AppInfo>,
-    pal: Palette,
-    homeLayout: Layout?,
-    onHomeLayout: (Layout?) -> Unit,
-    allLayout: Layout?,
-    onAllLayout: (Layout?) -> Unit,
-    onHide: (AppInfo) -> Unit,
-    onSettings: () -> Unit
-) {
-    val ctx = LocalContext.current
-    val launcher = LocalLauncher.current
-    val state = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    val drag = remember { DragCtl() }
-    var expanded by remember { mutableStateOf(emptySet<String>()) }
-    var menuTarget by remember { mutableStateOf<DItem?>(null) }
-    var selectMode by remember { mutableStateOf(false) }
-    var checked by remember { mutableStateOf(emptySet<String>()) }
-    var naming by remember { mutableStateOf(false) }
-    var folderName by remember { mutableStateOf("") }
-    val notifs = NotifStore.byPkg
-    val entries = remember(apps, allLayout) { entriesAll(apps, allLayout) }
-    val display = buildDisplay(entries, expanded, notifs)
-
-    fun toggle(k: String) {
-        expanded = if (expanded.contains(k)) expanded - k else expanded + k
-    }
-
-    fun onDropItem(dragged: DItem, hoverKey: String?) {
-        if (dragged !is DApp || hoverKey == null) return
-        val h = display.firstOrNull { it.key == hoverKey } ?: return
-        val lay = allLayout ?: defaultLayout(apps)
-        when (h) {
-            is DApp -> onAllLayout(lay.mergeIntoFolder(h.app.key, dragged.app.key, "Thư mục"))
-            is DFolder -> onAllLayout(lay.addToFolder(h.id, dragged.app.key))
-            else -> {}
-        }
-    }
-
-    ScreenFrame(
-        pal = pal,
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        header = {
-            ScreenHeader(
-                title = "All Apps",
-                pal = pal,
-                onLongPress = onSettings,
-                onTap = { scope.launch { state.animateScrollToItem(0) } },
-                leading = {
-                    if (selectMode) {
-                        Text(
-                            "✕",
-                            color = pal.screenFg,
-                            fontSize = 18.sp,
-                            modifier = Modifier
-                                .clickable {
-                                    selectMode = false
-                                    checked = emptySet()
-                                }
-                                .padding(horizontal = 14.dp, vertical = 6.dp)
-                        )
-                    }
-                },
-                trailing = {
-                    if (selectMode) {
-                        Text(
-                            "Tạo (" + checked.size + ")",
-                            color = pal.screenFg,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clickable {
-                                    if (checked.isNotEmpty()) {
-                                        folderName = ""
-                                        naming = true
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    } else {
-                        Text(
-                            "+",
-                            color = pal.screenFg,
-                            fontSize = 24.sp,
-                            modifier = Modifier
-                                .clickable { selectMode = true }
-                                .padding(horizontal = 14.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            )
-        }
-    ) {
-        AppList(
-            display = display,
-            selectedKey = null,
-            footerSelected = false,
-            state = state,
-            pal = pal,
-            notifs = notifs,
-            expanded = expanded,
-            drag = drag,
-            selectMode = selectMode,
-            checked = checked,
-            onTap = { item, r ->
-                when (item) {
-                    is DApp -> {
-                        if (selectMode) {
-                            val k = item.app.key
-                            checked = if (checked.contains(k)) checked - k else checked + k
-                        } else {
-                            launcher(item.app, r)
-                        }
-                    }
-                    is DFolder -> toggle(item.expandKey)
-                    else -> {}
-                }
-            },
-            onBadge = { item ->
-                when (item) {
-                    is DApp -> toggle(item.expandKey)
-                    is DFolder -> toggle(item.expandKey)
-                    else -> {}
-                }
-            },
-            onLong = { item -> menuTarget = item },
-            onMenuCancel = { menuTarget = null },
-            onDrop = { dragged, hk -> onDropItem(dragged, hk) },
-            onNotifClick = { n -> openNotifItem(ctx, n) },
-            onNotifDismiss = { n -> NotifStore.remove(n) }
-        )
-    }
-
-    menuTarget?.let { t ->
-        ItemMenu(
-            target = t,
-            kind = 1,
-            apps = apps,
-            homeLayout = homeLayout,
-            onHomeLayout = onHomeLayout,
             allLayout = allLayout,
             onAllLayout = onAllLayout,
             onHide = onHide,
@@ -966,7 +905,7 @@ fun AllAppsPage(
             confirmButton = {
                 TextButton(onClick = {
                     val n = if (folderName.isBlank()) "Thư mục" else folderName.trim()
-                    val lay = allLayout ?: defaultLayout(apps)
+                    val lay = allLayout ?: defaultLayout(searchApps)
                     onAllLayout(lay.createFolderWith(checked.toList(), n))
                     naming = false
                     selectMode = false
@@ -975,6 +914,27 @@ fun AllAppsPage(
             },
             dismissButton = { TextButton(onClick = { naming = false }) { Text("Huỷ") } }
         )
+    }
+}
+
+/** 2 chấm báo đang ở Apps (trái) hay All Apps (phải): chấm sáng lớn hơn chấm mờ một chút. */
+@Composable
+fun PageDots(mode: Int, pal: Palette, modifier: Modifier = Modifier) {
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        for (i in 0..1) {
+            val on = i == mode
+            val sz by animateDpAsState(if (on) 7.dp else 5.dp)
+            Box(
+                Modifier
+                    .size(sz)
+                    .clip(CircleShape)
+                    .background(if (on) pal.screenFg else pal.screenFg.copy(alpha = 0.35f))
+            )
+        }
     }
 }
 
@@ -1040,10 +1000,12 @@ fun ScreenHeader(
     onClose: () -> Unit = {},
     focus: FocusRequester? = null,
     leading: (@Composable () -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null
+    trailing: (@Composable () -> Unit)? = null,
+    onSwipe: ((Int) -> Unit)? = null
 ) {
     val tapNow by rememberUpdatedState(onTap)
     val longNow by rememberUpdatedState(onLongPress)
+    val swipeNow by rememberUpdatedState(onSwipe)
     Box(
         Modifier
             .fillMaxWidth()
@@ -1051,6 +1013,21 @@ fun ScreenHeader(
             .background(Brush.verticalGradient(listOf(pal.headerTop, pal.headerBottom)))
             .pointerInput(searching) {
                 if (!searching) detectTapGestures(onTap = { tapNow() }, onLongPress = { longNow() })
+            }
+            .pointerInput(searching, onSwipe != null) {
+                if (!searching && onSwipe != null) {
+                    var tot = 0f
+                    val th = 36.dp.toPx()
+                    detectHorizontalDragGestures(
+                        onDragStart = { tot = 0f },
+                        onDragEnd = {
+                            // vuốt sang trái -> All Apps (bên phải), sang phải -> Apps (bên trái)
+                            if (tot < -th) swipeNow?.invoke(1) else if (tot > th) swipeNow?.invoke(-1)
+                        },
+                        onDragCancel = { tot = 0f },
+                        onHorizontalDrag = { _, dx -> tot += dx }
+                    )
+                }
             },
         contentAlignment = Alignment.Center
     ) {
@@ -1124,6 +1101,7 @@ fun AppList(
     notifs: Map<String, List<NotifItem>>,
     expanded: Set<String>,
     modifier: Modifier = Modifier,
+    widgets: Map<String, List<WidgetItem>> = emptyMap(),
     footer: String? = null,
     onFooter: () -> Unit = {},
     drag: DragCtl? = null,
@@ -1199,7 +1177,7 @@ fun AppList(
                         }
                     }
                     .then(
-                        if (hl != null) Modifier.drawBehind { drawBarSlice(hl, state, idx, hlTop, pal.highlight) }
+                        if (hl != null && d !is DWidget) Modifier.drawBehind { drawBarSlice(hl, state, idx, hlTop, pal.highlight) }
                         else Modifier
                     )
                 // dòng này đang nằm dưới vạch xanh? (vạch là vị trí, nên chữ nào trôi qua vạch thì đổi màu)
@@ -1242,6 +1220,8 @@ fun AppList(
                         d = d,
                         selected = rowSel,
                         count = notifs[d.app.nkey]?.size ?: 0,
+                        hasWidget = !widgets[d.app.nkey].isNullOrEmpty(),
+                        open = expanded.contains(d.expandKey),
                         pal = pal,
                         hlBrush = hlBrush,
                         rowMod = frame,
@@ -1263,6 +1243,7 @@ fun AppList(
                         drag = drag,
                         onBadge = { onBadge(d) }
                     )
+                    is DWidget -> WidgetRow(d, frame)
                     is DNotif -> {
                         val bodySel by remember(d.key, idx) {
                             derivedStateOf {
@@ -1405,6 +1386,8 @@ private fun AppRow(
     d: DApp,
     selected: Boolean,
     count: Int,
+    hasWidget: Boolean,
+    open: Boolean,
     pal: Palette,
     hlBrush: Brush,
     rowMod: Modifier,
@@ -1454,7 +1437,10 @@ private fun AppRow(
         if (selectMode) {
             CheckDot(isChecked, pal)
         } else if (count > 0) {
-            NotifBadge(count, pal) { onBadge() }
+            NotifBadge(count, pal, open) { onBadge() }
+        } else if (hasWidget) {
+            // app chỉ có widget: nút tròn với mũi tên (bấm để bung / thu widget)
+            NotifBadge(0, pal, open) { onBadge() }
         }
     }
 }
@@ -1490,7 +1476,7 @@ private fun FolderIcon(d: DFolder, open: Boolean, dark: Boolean) {
 
 /** Mũi tên ">" kiểu iPod ở cuối dòng thư mục; xoay xuống khi đang mở. */
 @Composable
-private fun Chevron(color: Color, open: Boolean) {
+internal fun Chevron(color: Color, open: Boolean) {
     Canvas(
         Modifier
             .padding(start = 4.dp, end = 12.dp)
@@ -1790,7 +1776,7 @@ private fun NotifRow(
 
 /** Badge tròn nổi lên nhẹ, cùng màu thanh banner, ở bên phải mỗi dòng app. */
 @Composable
-private fun NotifBadge(count: Int, pal: Palette, onClick: () -> Unit) {
+private fun NotifBadge(count: Int, pal: Palette, open: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier
             .size(36.dp)
@@ -1812,12 +1798,36 @@ private fun NotifBadge(count: Int, pal: Palette, onClick: () -> Unit) {
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                if (count > 99) "99+" else count.toString(),
-                color = pal.screenFg,
-                fontSize = if (count > 99) 9.sp else 12.sp,
-                fontWeight = FontWeight.Bold
-            )
+            if (count > 0) {
+                Text(
+                    if (count > 99) "99+" else count.toString(),
+                    color = pal.screenFg,
+                    fontSize = if (count > 99) 9.sp else 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            } else {
+                Canvas(
+                    Modifier
+                        .size(width = 10.dp, height = 6.dp)
+                        .rotate(if (open) 180f else 0f)
+                ) {
+                    val sw = 1.8.dp.toPx()
+                    drawLine(
+                        color = pal.screenFg,
+                        start = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
+                        end = Offset(size.width / 2f, size.height - 0.5.dp.toPx()),
+                        strokeWidth = sw,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = pal.screenFg,
+                        start = Offset(size.width / 2f, size.height - 0.5.dp.toPx()),
+                        end = Offset(size.width - 0.5.dp.toPx(), 0.5.dp.toPx()),
+                        strokeWidth = sw,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
         }
     }
 }
@@ -1881,9 +1891,8 @@ fun ActionPicker(
         else -> listOf(
             PickItem("Mở app…") { stage = "apps" },
             PickItem("Shortcut của app…") { stage = "shortcutApps" },
-            PickItem("Chuyển trang: Widget") { onPick(BtnAction("page", "0", "Widgets")) },
-            PickItem("Chuyển trang: Home") { onPick(BtnAction("page", "1", "Home")) },
-            PickItem("Chuyển trang: All Apps") { onPick(BtnAction("page", "2", "Apps")) },
+            PickItem("Chuyển sang Apps") { onPick(BtnAction("page", "1", "Home")) },
+            PickItem("Chuyển sang All Apps") { onPick(BtnAction("page", "2", "Apps")) },
             PickItem("Tìm kiếm") { onPick(BtnAction("search", "", "@search")) },
             PickItem("Cuộn lên 1 trang") { onPick(BtnAction("pgup", "", "◀◀")) },
             PickItem("Cuộn xuống 1 trang") { onPick(BtnAction("pgdn", "", "▶▶")) },

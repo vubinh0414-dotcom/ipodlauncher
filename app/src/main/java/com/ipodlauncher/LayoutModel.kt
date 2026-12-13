@@ -184,13 +184,24 @@ class DNotif(
     override val key: String = "n:" + app.key + "|" + (folderId ?: "") + "|" + n.key
 }
 
+/** Widget gắn vào app: nằm dưới các thông báo của app, chỉ hiện khi app đang mở (bấm nút tròn). Không phải điểm dừng của vòng tròn. */
+class DWidget(
+    val app: AppInfo,
+    val w: WidgetItem,
+    val folderId: String?,
+    override val depth: Int
+) : DItem() {
+    override val key: String = "w:" + app.key + "|" + (folderId ?: "") + "|" + w.id
+}
+
 fun folderNotifCount(f: DFolder, notifs: Map<String, List<NotifItem>>): Int =
     f.apps.sumOf { notifs[it.nkey]?.size ?: 0 }
 
 fun buildDisplay(
     entries: List<ListEntry>,
     expanded: Set<String>,
-    notifs: Map<String, List<NotifItem>>
+    notifs: Map<String, List<NotifItem>>,
+    widgets: Map<String, List<WidgetItem>> = emptyMap()
 ): List<DItem> {
     val out = ArrayList<DItem>()
     for (e in entries) {
@@ -198,9 +209,9 @@ fun buildDisplay(
             is AppEntry -> {
                 val d = DApp(e.app, null, 0)
                 out.add(d)
-                val l = notifs[e.app.nkey]
-                if (!l.isNullOrEmpty() && expanded.contains(d.expandKey)) {
-                    for (n in l) out.add(DNotif(e.app, n, null, 1))
+                if (expanded.contains(d.expandKey)) {
+                    notifs[e.app.nkey]?.forEach { n -> out.add(DNotif(e.app, n, null, 1)) }
+                    widgets[e.app.nkey]?.forEach { w -> out.add(DWidget(e.app, w, null, 1)) }
                 }
             }
             is FolderEntry -> {
@@ -210,9 +221,9 @@ fun buildDisplay(
                     for (a in e.apps) {
                         val d = DApp(a, e.id, 1)
                         out.add(d)
-                        val l = notifs[a.nkey]
-                        if (!l.isNullOrEmpty() && expanded.contains(d.expandKey)) {
-                            for (n in l) out.add(DNotif(a, n, e.id, 2))
+                        if (expanded.contains(d.expandKey)) {
+                            notifs[a.nkey]?.forEach { n -> out.add(DNotif(a, n, e.id, 2)) }
+                            widgets[a.nkey]?.forEach { w -> out.add(DWidget(a, w, e.id, 2)) }
                         }
                     }
                 }
