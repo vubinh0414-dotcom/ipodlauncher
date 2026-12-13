@@ -582,7 +582,7 @@ fun HomePage(
     }
 
     fun openNotif(n: NotifItem) {
-        sendPending(ctx, n.intent)
+        openNotifItem(ctx, n)
         if (searching) onSearching(false)
     }
 
@@ -763,7 +763,7 @@ fun HomePage(
                 onMenuCancel = { menuTarget = null },
                 onDrop = { dragged, hk -> onDropItem(dragged, hk) },
                 onNotifClick = { n -> openNotif(n) },
-                onNotifDismiss = { n -> NotifService.cancel(n.key) }
+                onNotifDismiss = { n -> NotifStore.remove(n) }
             )
         }
         Spacer(Modifier.height(30.dp))
@@ -932,8 +932,8 @@ fun AllAppsPage(
             onLong = { item -> menuTarget = item },
             onMenuCancel = { menuTarget = null },
             onDrop = { dragged, hk -> onDropItem(dragged, hk) },
-            onNotifClick = { n -> sendPending(ctx, n.intent) },
-            onNotifDismiss = { n -> NotifService.cancel(n.key) }
+            onNotifClick = { n -> openNotifItem(ctx, n) },
+            onNotifDismiss = { n -> NotifStore.remove(n) }
         )
     }
 

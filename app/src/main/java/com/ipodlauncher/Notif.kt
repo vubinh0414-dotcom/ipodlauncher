@@ -19,6 +19,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
+import org.json.JSONArray
+import org.json.JSONObject
 
 class NotifAction(val title: String, val pi: PendingIntent?, val remote: RemoteInput?)
 
@@ -52,6 +54,20 @@ fun sendPending(ctx: Context, pi: PendingIntent?, fill: Intent? = null) {
     }
 }
 
+/** Mở thông báo; bản khôi phục từ đĩa không còn PendingIntent nên mở app của nó. */
+fun openNotifItem(ctx: Context, n: NotifItem) {
+    if (n.intent != null) {
+        sendPending(ctx, n.intent)
+        return
+    }
+    try {
+        val li = ctx.packageManager.getLaunchIntentForPackage(n.pkg) ?: return
+        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ctx.startActivity(li)
+    } catch (_: Exception) {
+    }
+}
+
 /** Trả lời nhanh ngay trong launcher (RemoteInput của thông báo). */
 fun sendReply(ctx: Context, a: NotifAction, text: String) {
     val ri = a.remote ?: return
@@ -73,32 +89,120 @@ object NotifStore {
 
     private var sp: SharedPreferences? = null
 
+    /** Bản sao của thông báo đã ghim (khoá -> nhóm app + nội dung): giữ lại khi hệ thống đã gạt / app đã xoá nó. */
+    private val retained = HashMap<String, Pair<String, NotifItem>>()
+    private var lastActive: Set<String> = emptySet()
+
     fun initPins(ctx: Context) {
         if (sp != null) return
         val p = ctx.applicationContext.getSharedPreferences("launcher", Context.MODE_PRIVATE)
         sp = p
         pinned = (p.getString("pinned_notifs", "") ?: "").split("\n").filter { it.isNotBlank() }.toSet()
+        // khôi phục nội dung thông báo ghim đã lưu (mất PendingIntent nên chỉ mở được app)
+        try {
+            val arr = JSONArray(p.getString("pinned_data", "[]") ?: "[]")
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val k = o.getString("key")
+                if (!pinned.contains(k)) continue
+                retained[k] = o.getString("gk") to NotifItem(
+                    k, o.getString("pkg"), o.optString("title"), o.optString("text"),
+                    o.optLong("time"), null, o.optBoolean("clearable", true)
+                )
+            }
+            savedData = p.getString("pinned_data", "[]") ?: "[]"
+        } catch (_: Exception) {
+        }
+        if (retained.isNotEmpty()) {
+            val m = HashMap<String, List<NotifItem>>(byPkg)
+            for ((k, v) in retained) {
+                if (m[v.first]?.any { it.key == k } == true) continue
+                m[v.first] = ((m[v.first] ?: emptyList()) + v.second).sortedByDescending { it.time }
+            }
+            byPkg = m
+        }
     }
+
+    private var savedData = "[]"
 
     private fun savePins() {
         sp?.edit()?.putString("pinned_notifs", pinned.joinToString("\n"))?.apply()
+        saveData()
+    }
+
+    private fun saveData() {
+        val arr = JSONArray()
+        for ((k, v) in retained) {
+            if (!pinned.contains(k)) continue
+            val n = v.second
+            arr.put(
+                JSONObject().put("key", k).put("gk", v.first).put("pkg", n.pkg)
+                    .put("title", n.title).put("text", n.text).put("time", n.time)
+                    .put("clearable", n.clearable)
+            )
+        }
+        val str = arr.toString()
+        if (str != savedData) {
+            savedData = str
+            sp?.edit()?.putString("pinned_data", str)?.apply()
+        }
     }
 
     fun isPinned(key: String): Boolean = pinned.contains(key)
 
     fun togglePin(key: String) {
-        pinned = if (pinned.contains(key)) pinned - key else pinned + key
+        if (pinned.contains(key)) {
+            pinned = pinned - key
+            dropGhost(key)
+        } else {
+            pinned = pinned + key
+            for ((gk, l) in byPkg) l.firstOrNull { it.key == key }?.let { retained[key] = gk to it }
+        }
         savePins()
     }
 
-    /** Bỏ ghim của những thông báo không còn tồn tại. */
-    fun prune(active: Set<String>) {
-        if (pinned.isEmpty()) return
-        val keep = pinned.filter { active.contains(it) }.toSet()
-        if (keep.size != pinned.size) {
+    /** Bỏ bản sao giữ lại của thông báo (nếu hệ thống không còn thông báo đó thì cũng gỡ khỏi danh sách). */
+    private fun dropGhost(key: String) {
+        retained.remove(key)
+        if (!lastActive.contains(key)) {
+            byPkg = byPkg.mapValues { (_, l) -> l.filter { it.key != key } }.filter { it.value.isNotEmpty() }
+        }
+    }
+
+    /**
+     * Nhận danh sách thông báo đang hoạt động của hệ thống rồi trộn thêm các thông báo đã ghim mà hệ thống
+     * đã mất (gạt khỏi thanh thông báo, app tự xoá...), để thông báo ghim vẫn nằm trong launcher.
+     */
+    fun apply(active: Map<String, List<NotifItem>>, activeKeys: Set<String>) {
+        lastActive = activeKeys
+        val pins = pinned
+        for ((gk, l) in active) for (n in l) if (pins.contains(n.key)) retained[n.key] = gk to n
+        retained.keys.retainAll(pins)
+        val out = HashMap<String, List<NotifItem>>(active)
+        for ((k, v) in retained) {
+            if (activeKeys.contains(k)) continue
+            val (gk, n) = v
+            out[gk] = ((out[gk] ?: emptyList()) + n).sortedByDescending { it.time }
+        }
+        byPkg = out
+        // chỉ bỏ ghim khi cả hệ thống lẫn bản sao đều không còn
+        val keep = pins.filter { activeKeys.contains(it) || retained.containsKey(it) }.toSet()
+        if (keep.size != pins.size) {
             pinned = keep
             savePins()
+        } else {
+            saveData()
         }
+    }
+
+    /** Nút ✕: bỏ ghim (nếu có), xoá bản sao và tắt thông báo ở hệ thống. */
+    fun remove(n: NotifItem) {
+        if (pinned.contains(n.key)) {
+            pinned = pinned - n.key
+            savePins()
+        }
+        dropGhost(n.key)
+        NotifService.cancel(n.key)
     }
 
     fun set(m: Map<String, List<NotifItem>>) {
@@ -137,7 +241,7 @@ class NotifService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
-        Handler(Looper.getMainLooper()).post { NotifStore.set(emptyMap()) }
+        Handler(Looper.getMainLooper()).post { NotifStore.apply(emptyMap(), emptySet()) }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -180,8 +284,7 @@ class NotifService : NotificationListenerService() {
         val activeKeys = list.map { it.key }.toSet()
         Handler(Looper.getMainLooper()).post {
             NotifStore.initPins(applicationContext)
-            NotifStore.set(map)
-            NotifStore.prune(activeKeys)
+            NotifStore.apply(map, activeKeys)
         }
     }
 
