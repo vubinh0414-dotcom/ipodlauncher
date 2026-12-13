@@ -179,7 +179,7 @@ fun StatusIcons(color: Color) {
 private fun SignalIcon(sim1: Int, sim2: Int, color: Color) {
     Canvas(Modifier.size(width = 18.dp, height = 16.dp)) {
         val w = size.width
-        val bw = 4.2.dp.toPx()
+        val bw = 2.8.dp.toPx()
         val gap = (w - bw * 3f) / 2f
         val lit = ((sim1.coerceIn(0, 4)) * 3 + 2) / 4
         val hs = floatArrayOf(5.dp.toPx(), 8.dp.toPx(), 11.dp.toPx())
@@ -190,12 +190,12 @@ private fun SignalIcon(sim1: Int, sim2: Int, color: Color) {
                 color = color.copy(alpha = if (i < lit) 1f else 0.35f),
                 topLeft = Offset(x, 11.dp.toPx() - h),
                 size = Size(bw, h),
-                cornerRadius = CornerRadius(1.4.dp.toPx(), 1.4.dp.toPx())
+                cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx())
             )
         }
         if (sim2 >= 0) {
             val litDots = sim2.coerceIn(0, 4)
-            val r = 1.6.dp.toPx()
+            val r = 1.4.dp.toPx()
             val step = (w - r * 2f) / 3f
             for (i in 0 until 4) {
                 drawCircle(
@@ -213,7 +213,7 @@ private fun WifiIcon(level: Int, color: Color) {
     Canvas(Modifier.size(width = 17.dp, height = 14.dp)) {
         val cx = size.width / 2f
         val by = size.height - 1.5.dp.toPx()
-        val sw = 1.9.dp.toPx()
+        val sw = 2.8.dp.toPx()
         for (i in 1..3) {
             val r = i * 4.4.dp.toPx()
             drawArc(
@@ -244,7 +244,7 @@ private fun BatteryIcon(b: BatteryInfo, color: Color) {
             cornerRadius = CornerRadius(2.6.dp.toPx(), 2.6.dp.toPx()),
             style = Stroke(width = stroke)
         )
-        val inner = stroke + 1.2.dp.toPx()
+        val inner = stroke + 0.5.dp.toPx()
         val fw = (bodyW - inner * 2f) * (b.level.coerceIn(3, 100) / 100f)
         drawRoundRect(
             color = fill,

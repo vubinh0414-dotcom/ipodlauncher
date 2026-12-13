@@ -1,10 +1,14 @@
 package com.ipodlauncher
 
 import android.accessibilityservice.AccessibilityService
+import android.app.ActivityOptions
 import android.app.Notification
+import android.app.RemoteInput
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
@@ -15,6 +19,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
 
+class NotifAction(val title: String, val pi: PendingIntent?, val remote: RemoteInput?)
+
 data class NotifItem(
     val key: String,
     val pkg: String,
@@ -22,8 +28,39 @@ data class NotifItem(
     val text: String,
     val time: Long,
     val intent: PendingIntent?,
-    val clearable: Boolean
+    val clearable: Boolean,
+    val actions: List<NotifAction> = emptyList()
 )
+
+/** Gửi PendingIntent từ launcher (Android 14+ cần cho phép rõ ràng việc mở Activity). */
+fun sendPending(ctx: Context, pi: PendingIntent?, fill: Intent? = null) {
+    if (pi == null) return
+    try {
+        val opts = ActivityOptions.makeBasic()
+        if (Build.VERSION.SDK_INT >= 34) {
+            opts.setPendingIntentBackgroundActivityStartMode(
+                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+            )
+        }
+        pi.send(ctx, 0, fill, null, null, null, opts.toBundle())
+    } catch (e: Exception) {
+        try {
+            pi.send()
+        } catch (_: Exception) {
+        }
+    }
+}
+
+/** Trả lời nhanh ngay trong launcher (RemoteInput của thông báo). */
+fun sendReply(ctx: Context, a: NotifAction, text: String) {
+    val ri = a.remote ?: return
+    if (text.isBlank()) return
+    val intent = Intent()
+    val b = Bundle()
+    b.putCharSequence(ri.resultKey, text)
+    RemoteInput.addResultsToIntent(arrayOf(ri), intent, b)
+    sendPending(ctx, a.pi, intent)
+}
 
 object NotifStore {
     var byPkg by mutableStateOf<Map<String, List<NotifItem>>>(emptyMap())
@@ -69,8 +106,16 @@ class NotifService : NotificationListenerService() {
             val text = (ex?.getCharSequence(Notification.EXTRA_BIG_TEXT)
                 ?: ex?.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
             if (title.isBlank() && text.isBlank()) continue
+            val acts = (n.actions ?: emptyArray()).take(3).mapNotNull { a ->
+                val t = a.title?.toString()
+                if (t.isNullOrBlank()) null
+                else NotifAction(t, a.actionIntent, a.remoteInputs?.firstOrNull { ri -> ri.allowFreeFormInput })
+            }
             map.getOrPut(sbn.packageName + "|" + uidOf(this, sbn.user)) { mutableListOf() }.add(
-                NotifItem(sbn.key, sbn.packageName, title, text, sbn.postTime, n.contentIntent, sbn.isClearable)
+                NotifItem(
+                    sbn.key, sbn.packageName, title, text, sbn.postTime,
+                    n.contentIntent, sbn.isClearable, acts
+                )
             )
         }
         for (l in map.values) l.sortByDescending { it.time }

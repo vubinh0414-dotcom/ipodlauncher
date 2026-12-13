@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -62,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -448,16 +450,23 @@ fun HomePage(
         selected = 0
         state.scrollToItem(0)
     }
+    // Vạch xanh đứng yên ở mép; nội dung trôi mượt từng chút một (không nhảy / không nháy)
     LaunchedEffect(selected, display.size) {
         val li = lazyIndexOfSelected()
-        val vis = state.layoutInfo.visibleItemsInfo
-        if (li >= 0 && vis.isNotEmpty()) {
-            val first = vis.first().index
-            val last = vis.last().index
-            if (li <= first) {
-                state.scrollToItem(li)
-            } else if (li >= last) {
-                state.scrollToItem((li - vis.size + 2).coerceAtLeast(0))
+        if (li < 0) return@LaunchedEffect
+        val info = state.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == li }
+        if (item == null) {
+            val lastIdx = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val target = if (li > lastIdx) maxOf(0, li - info.visibleItemsInfo.size + 2) else li
+            state.animateScrollToItem(target)
+        } else {
+            val top = item.offset
+            val bottom = item.offset + item.size
+            if (bottom > info.viewportEndOffset) {
+                state.animateScrollBy((bottom - info.viewportEndOffset).toFloat())
+            } else if (top < info.viewportStartOffset) {
+                state.animateScrollBy((top - info.viewportStartOffset).toFloat())
             }
         }
     }
@@ -488,10 +497,7 @@ fun HomePage(
     }
 
     fun openNotif(n: NotifItem) {
-        try {
-            n.intent?.send()
-        } catch (_: Exception) {
-        }
+        sendPending(ctx, n.intent)
         if (searching) onSearching(false)
     }
 
@@ -630,7 +636,9 @@ fun HomePage(
             center = pal.center,
             labelColor = pal.label,
             shadow = pal.shadow,
-            labels = buttons.map { it.label },
+            labels = buttons.mapIndexed { i, b ->
+                if ((i == 1 || i == 2) && b.type == "page") (if (i == 1) "◀◀" else "▶▶") else b.label
+            },
             haptics = haptics,
             onStep = { move(it) },
             onButton = { handleButton(it) },
@@ -665,6 +673,7 @@ fun AllAppsPage(
     onHide: (AppInfo) -> Unit,
     onSettings: () -> Unit
 ) {
+    val ctx = LocalContext.current
     val launcher = LocalLauncher.current
     val state = rememberLazyListState()
     val drag = remember { DragCtl() }
@@ -783,12 +792,7 @@ fun AllAppsPage(
             onLong = { item -> menuTarget = item },
             onMenuCancel = { menuTarget = null },
             onDrop = { dragged, hk -> onDropItem(dragged, hk) },
-            onNotifClick = { n ->
-                try {
-                    n.intent?.send()
-                } catch (_: Exception) {
-                }
-            },
+            onNotifClick = { n -> sendPending(ctx, n.intent) },
             onNotifDismiss = { n -> NotifService.cancel(n.key) }
         )
     }
@@ -1011,7 +1015,7 @@ fun AppList(
                 val hover = drag?.hover == d.key
                 // ranh giới sắc mảnh giữa lớp ngoài và lớp "cửa" bên trong
                 val frame = Modifier
-                    .animateItem()
+                    .animateItem(fadeInSpec = null, fadeOutSpec = null)
                     .fillMaxWidth()
                     .background(bg)
                     .then(if (hover) Modifier.background(pal.highlight.copy(alpha = 0.35f)) else Modifier)
@@ -1253,15 +1257,14 @@ private fun AppRow(
     }
 }
 
-/** Icon thư mục kiểu Pixel: vòng tròn chứa 4 icon app đầu tiên; khi mở thì icon biến mất. */
+/** Icon thư mục kiểu Pixel: vòng tròn xám đều màu chứa 4 icon app đầu; khi mở thì icon biến mất. */
 @Composable
-private fun FolderIcon(d: DFolder, open: Boolean, fg: Color) {
+private fun FolderIcon(d: DFolder, open: Boolean, dark: Boolean) {
     Box(
         Modifier
             .size(28.dp)
             .clip(CircleShape)
-            .background(fg.copy(alpha = 0.16f))
-            .border(1.dp, fg.copy(alpha = 0.28f), CircleShape),
+            .background(if (dark) Color(0xFF55565D) else Color(0xFFC4C6CC)),
         contentAlignment = Alignment.Center
     ) {
         if (!open) {
@@ -1280,6 +1283,33 @@ private fun FolderIcon(d: DFolder, open: Boolean, fg: Color) {
                 }
             }
         }
+    }
+}
+
+/** Mũi tên ">" kiểu iPod ở cuối dòng thư mục; xoay xuống khi đang mở. */
+@Composable
+private fun Chevron(color: Color, open: Boolean) {
+    Canvas(
+        Modifier
+            .padding(start = 4.dp, end = 12.dp)
+            .size(width = 8.dp, height = 13.dp)
+            .rotate(if (open) 90f else 0f)
+    ) {
+        val sw = 2.dp.toPx()
+        drawLine(
+            color = color,
+            start = Offset(1.dp.toPx(), 1.dp.toPx()),
+            end = Offset(size.width - 1.dp.toPx(), size.height / 2f),
+            strokeWidth = sw,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width - 1.dp.toPx(), size.height / 2f),
+            end = Offset(1.dp.toPx(), size.height - 1.dp.toPx()),
+            strokeWidth = sw,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
     }
 }
 
@@ -1330,7 +1360,7 @@ private fun FolderRow(
             .padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        FolderIcon(d, open, fg)
+        FolderIcon(d, open, pal.dark)
         Spacer(Modifier.width(11.dp))
         Text(
             d.name,
@@ -1343,14 +1373,8 @@ private fun FolderRow(
         )
         if (count > 0) {
             NotifBadge(count, pal) { onBadge() }
-        } else {
-            Text(
-                d.apps.size.toString(),
-                color = fg.copy(alpha = 0.55f),
-                fontSize = 14.sp,
-                modifier = Modifier.padding(end = 10.dp)
-            )
         }
+        Chevron(fg.copy(alpha = 0.6f), open)
     }
 }
 
@@ -1364,50 +1388,142 @@ private fun NotifRow(
     onClick: (NotifItem) -> Unit,
     onDismiss: (NotifItem) -> Unit
 ) {
+    val ctx = LocalContext.current
     val fg = if (selected) pal.highlightFg else pal.screenFg
-    Row(
-        rowMod
-            .heightIn(min = 52.dp)
-            .then(if (selected) Modifier.background(hlBrush) else Modifier)
-            .clickable { onClick(d.n) }
-            .padding(
-                start = if (d.depth > 1) 38.dp else 24.dp,
-                end = 4.dp,
-                top = 10.dp,
-                bottom = 10.dp
-            ),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            if (d.n.title.isNotBlank()) {
-                Text(
-                    d.n.title,
-                    color = fg,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+    val startPad = if (d.depth > 1) 38.dp else 24.dp
+    var replyFor by remember { mutableIntStateOf(-1) }
+    var replyText by remember { mutableStateOf("") }
+    val fr = remember { FocusRequester() }
+    LaunchedEffect(replyFor) {
+        if (replyFor >= 0) {
+            try {
+                fr.requestFocus()
+            } catch (_: Exception) {
             }
-            if (d.n.text.isNotBlank()) {
+        }
+    }
+    Column(rowMod) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .then(if (selected) Modifier.background(hlBrush) else Modifier)
+                .clickable { onClick(d.n) }
+                .padding(start = startPad, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                if (d.n.title.isNotBlank()) {
+                    Text(
+                        d.n.title,
+                        color = fg,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (d.n.text.isNotBlank()) {
+                    Text(
+                        d.n.text,
+                        color = fg.copy(alpha = 0.75f),
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (d.n.clearable) {
                 Text(
-                    d.n.text,
-                    color = fg.copy(alpha = 0.75f),
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    "✕",
+                    color = fg.copy(alpha = 0.6f),
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .clickable { onDismiss(d.n) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 )
             }
         }
-        if (d.n.clearable) {
-            Text(
-                "✕",
-                color = fg.copy(alpha = 0.6f),
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .clickable { onDismiss(d.n) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-            )
+        // nút hành động của thông báo: Trả lời, Đánh dấu đã đọc...
+        if (d.n.actions.isNotEmpty()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = startPad - 8.dp, end = 8.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                d.n.actions.forEachIndexed { i, a ->
+                    if (i > 0) {
+                        Box(
+                            Modifier
+                                .width(1.dp)
+                                .height(16.dp)
+                                .background(pal.screenFg.copy(alpha = 0.25f))
+                        )
+                    }
+                    Text(
+                        a.title,
+                        color = pal.screenFg,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clickable {
+                                if (a.remote != null) {
+                                    replyFor = if (replyFor == i) -1 else i
+                                } else {
+                                    sendPending(ctx, a.pi)
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+        if (replyFor >= 0 && replyFor < d.n.actions.size) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = startPad, end = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(pal.screenFg.copy(alpha = 0.10f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    if (replyText.isEmpty()) {
+                        Text("Nhập trả lời…", color = pal.screenFg.copy(alpha = 0.45f), fontSize = 14.sp)
+                    }
+                    BasicTextField(
+                        value = replyText,
+                        onValueChange = { replyText = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = pal.screenFg, fontSize = 14.sp),
+                        cursorBrush = SolidColor(pal.screenFg),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(fr)
+                    )
+                }
+                Text(
+                    "Gửi",
+                    color = pal.highlight,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clickable {
+                            sendReply(ctx, d.n.actions[replyFor], replyText)
+                            replyText = ""
+                            replyFor = -1
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
         }
     }
 }
