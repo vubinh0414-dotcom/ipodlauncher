@@ -18,6 +18,7 @@ import android.view.accessibility.AccessibilityEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,7 +33,9 @@ data class NotifItem(
     val time: Long,
     val intent: PendingIntent?,
     val clearable: Boolean,
-    val actions: List<NotifAction> = emptyList()
+    val actions: List<NotifAction> = emptyList(),
+    /** Toàn bộ tin nhắn của cuộc hội thoại (MessagingStyle / InboxStyle), cũ -> mới. Rỗng nếu thông báo thường. */
+    val lines: List<String> = emptyList()
 )
 
 /** Gửi PendingIntent từ launcher (Android 14+ cần cho phép rõ ràng việc mở Activity). */
@@ -105,9 +108,12 @@ object NotifStore {
                 val o = arr.getJSONObject(i)
                 val k = o.getString("key")
                 if (!pinned.contains(k)) continue
+                val la = o.optJSONArray("lines")
+                val lines = if (la == null) emptyList() else (0 until la.length()).map { la.optString(it) }
                 retained[k] = o.getString("gk") to NotifItem(
                     k, o.getString("pkg"), o.optString("title"), o.optString("text"),
-                    o.optLong("time"), null, o.optBoolean("clearable", true)
+                    o.optLong("time"), null, o.optBoolean("clearable", true),
+                    emptyList(), lines
                 )
             }
             savedData = p.getString("pinned_data", "[]") ?: "[]"
@@ -139,6 +145,7 @@ object NotifStore {
                 JSONObject().put("key", k).put("gk", v.first).put("pkg", n.pkg)
                     .put("title", n.title).put("text", n.text).put("time", n.time)
                     .put("clearable", n.clearable)
+                    .put("lines", JSONArray(n.lines))
             )
         }
         val str = arr.toString()
@@ -232,6 +239,47 @@ object NotifStore {
     }
 }
 
+/**
+ * Lấy mọi tin nhắn có trong thông báo, giống khi bấm mở rộng trên thanh thông báo hệ thống:
+ * chat (MessagingStyle: Messenger, Zalo, Telegram...) -> từng tin; InboxStyle -> từng dòng.
+ * EXTRA_TEXT chỉ chứa tin cuối nên trước đây launcher chỉ thấy 1 tin.
+ */
+private fun extractLines(n: Notification, title: String): List<String> {
+    try {
+        val ms = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
+        if (ms != null) {
+            val group = ms.isGroupConversation
+            val out = ArrayList<String>()
+            for (m in ms.historicMessages + ms.messages) {
+                val t = m.text?.toString()?.trim().orEmpty()
+                if (t.isEmpty()) continue
+                val p = m.person
+                val who = p?.name?.toString()?.trim().orEmpty()
+                val label = when {
+                    p == null -> "Bạn" // người gửi rỗng = chính mình
+                    who.isEmpty() -> ""
+                    group || !who.equals(title.trim(), ignoreCase = true) -> who
+                    else -> ""
+                }
+                out.add(if (label.isEmpty()) t else "$label: $t")
+            }
+            if (out.isNotEmpty()) return out.takeLast(MAX_LINES)
+        }
+    } catch (_: Throwable) {
+    }
+    try {
+        val arr = n.extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        if (arr != null) {
+            val out = arr.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            if (out.isNotEmpty()) return out.takeLast(MAX_LINES)
+        }
+    } catch (_: Throwable) {
+    }
+    return emptyList()
+}
+
+private const val MAX_LINES = 15
+
 class NotifService : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
@@ -273,10 +321,11 @@ class NotifService : NotificationListenerService() {
                 if (t.isNullOrBlank()) null
                 else NotifAction(t, a.actionIntent, a.remoteInputs?.firstOrNull { ri -> ri.allowFreeFormInput })
             }
+            val lines = extractLines(n, title)
             map.getOrPut(sbn.packageName + "|" + uidOf(this, sbn.user)) { mutableListOf() }.add(
                 NotifItem(
                     sbn.key, sbn.packageName, title, text, sbn.postTime,
-                    n.contentIntent, sbn.isClearable, acts
+                    n.contentIntent, sbn.isClearable, acts, lines
                 )
             )
         }

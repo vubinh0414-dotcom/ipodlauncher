@@ -383,6 +383,22 @@ fun ClickWheel(
                     )
                     return
                 }
+                if (t == "@swap") {
+                    // 2 mũi tên ngược chiều: trên trỏ trái, dưới trỏ phải (đổi qua lại Apps <-> All Apps)
+                    val cx = c.x + qx * big
+                    val cy = c.y + qy * big
+                    val hw = 8.dp.toPx()
+                    val dy = 3.6.dp.toPx()
+                    val a = 3.6.dp.toPx()
+                    val sw = 2.2.dp.toPx()
+                    drawLine(labelColor, Offset(cx + hw, cy - dy), Offset(cx - hw, cy - dy), sw, StrokeCap.Round)
+                    drawLine(labelColor, Offset(cx - hw, cy - dy), Offset(cx - hw + a, cy - dy - a), sw, StrokeCap.Round)
+                    drawLine(labelColor, Offset(cx - hw, cy - dy), Offset(cx - hw + a, cy - dy + a), sw, StrokeCap.Round)
+                    drawLine(labelColor, Offset(cx - hw, cy + dy), Offset(cx + hw, cy + dy), sw, StrokeCap.Round)
+                    drawLine(labelColor, Offset(cx + hw, cy + dy), Offset(cx + hw - a, cy + dy - a), sw, StrokeCap.Round)
+                    drawLine(labelColor, Offset(cx + hw, cy + dy), Offset(cx + hw - a, cy + dy + a), sw, StrokeCap.Round)
+                    return
+                }
                 if (t == "@dismiss1") {
                     // dấu X: dismiss 1 thông báo đang trỏ
                     val cx = c.x + qx * big

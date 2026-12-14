@@ -99,6 +99,11 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -236,6 +241,7 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
                 searching = true
             }
             "page" -> mode = if ((a.arg.toIntOrNull() ?: 1) == 2) 1 else 0
+            "swap" -> mode = if (mode == 0) 1 else 0
             "app" -> {
                 val target = apps.firstOrNull { it.key == a.arg }
                 if (target != null) {
@@ -444,7 +450,13 @@ fun HomePage(
     var selState by remember { mutableIntStateOf(0) }
     var anchor by remember { mutableStateOf<String?>(null) } // khoá của điểm dừng con trỏ (bền khi danh sách đổi)
     var query by remember { mutableStateOf("") }
-    var expanded by remember { mutableStateOf(emptySet<String>()) }
+    // mỗi trang (Apps / All Apps) giữ riêng danh sách dòng đang mở: lướt qua lại không làm đóng thông báo / widget
+    var expandedHome by remember { mutableStateOf(emptySet<String>()) }
+    var expandedAll by remember { mutableStateOf(emptySet<String>()) }
+    val expanded: Set<String> = if (mode == 1) expandedAll else expandedHome
+    fun setExpanded(n: Set<String>) {
+        if (mode == 1) expandedAll = n else expandedHome = n
+    }
     var listBounds by remember { mutableStateOf(Rect.Zero) }
     var menuTarget by remember { mutableStateOf<DItem?>(null) }
     var selectMode by remember { mutableStateOf(false) }
@@ -512,7 +524,7 @@ fun HomePage(
     val footerSelected = footer != null && selected == stops.size
 
     fun toggle(k: String) {
-        expanded = if (expanded.contains(k)) expanded - k else expanded + k
+        setExpanded(if (expanded.contains(k)) expanded - k else expanded + k)
     }
 
     fun lazyIndexOfSelected(): Int =
@@ -542,7 +554,6 @@ fun HomePage(
         state.scrollToItem(0)
     }
     LaunchedEffect(mode) {
-        expanded = emptySet()
         selectMode = false
         checked = emptySet()
     }
@@ -759,9 +770,9 @@ fun HomePage(
         }
         if (keys.isEmpty()) return
         if (expanded.containsAll(keys)) {
-            expanded = expanded - keys
+            setExpanded(expanded - keys)
         } else {
-            expanded = expanded + keys
+            setExpanded(expanded + keys)
             scrollTop()
         }
     }
@@ -1831,7 +1842,20 @@ private fun NotifRow(
     val replyFor = if (reply.key == d.key) reply.idx else -1
     var replyText by remember { mutableStateOf("") }
     val fr = remember { FocusRequester() }
+    val fm = LocalFocusManager.current
     val pinned = NotifStore.isPinned(d.n.key)
+    // Gửi trả lời: dùng chung cho nút "Gửi", phím Enter của bàn phím ảo (nút Send) và Enter của bàn phím vật lý
+    fun doSend() {
+        if (replyFor < 0 || replyFor >= d.n.actions.size) return
+        if (replyText.isBlank()) return
+        sendReply(ctx, d.n.actions[replyFor], replyText)
+        replyText = ""
+        reply.close()
+        try {
+            fm.clearFocus()
+        } catch (_: Exception) {
+        }
+    }
     LaunchedEffect(replyFor) {
         if (replyFor >= 0) {
             try {
@@ -1862,7 +1886,18 @@ private fun NotifRow(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (d.n.text.isNotBlank()) {
+                if (d.n.lines.isNotEmpty()) {
+                    // chat nhiều tin: hiện đủ từng tin như khi mở rộng trên thanh thông báo hệ thống
+                    for (ln in d.n.lines) {
+                        Text(
+                            ln,
+                            color = fg.copy(alpha = 0.75f),
+                            fontSize = 13.sp,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else if (d.n.text.isNotBlank()) {
                     Text(
                         d.n.text,
                         color = fg.copy(alpha = 0.75f),
@@ -1973,9 +2008,19 @@ private fun NotifRow(
                         singleLine = true,
                         textStyle = TextStyle(color = pal.screenFg, fontSize = 14.sp),
                         cursorBrush = SolidColor(pal.screenFg),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { doSend() }),
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(fr)
+                            .onPreviewKeyEvent { ev ->
+                                if ((ev.key == Key.Enter || ev.key == Key.NumPadEnter) && ev.type == KeyEventType.KeyDown) {
+                                    doSend()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
                     )
                 }
                 Text(
@@ -1985,9 +2030,7 @@ private fun NotifRow(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clickable {
-                            sendReply(ctx, d.n.actions[replyFor], replyText)
-                            replyText = ""
-                            reply.close()
+                            if (replyText.isBlank()) reply.close() else doSend()
                         }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
@@ -2061,6 +2104,7 @@ fun describe(a: BtnAction?): String {
         "pgup" -> "Cuộn lên 1 trang"
         "pgdn" -> "Cuộn xuống 1 trang"
         "page" -> "Trang: " + a.label
+        "swap" -> "Đổi qua lại Apps ↔ All Apps"
         "search" -> "Tìm kiếm"
         "checkall" -> "Mở tất cả thông báo"
         "dismiss1" -> "Tắt thông báo đang trỏ (✕)"
@@ -2113,6 +2157,7 @@ fun ActionPicker(
         else -> listOf(
             PickItem("Mở app…") { stage = "apps" },
             PickItem("Shortcut của app…") { stage = "shortcutApps" },
+            PickItem("Đổi qua lại Apps ↔ All Apps (icon 2 mũi tên)") { onPick(BtnAction("swap", "", "@swap")) },
             PickItem("Chuyển sang Apps") { onPick(BtnAction("page", "1", "Home")) },
             PickItem("Chuyển sang All Apps") { onPick(BtnAction("page", "2", "Apps")) },
             PickItem("Tìm kiếm") { onPick(BtnAction("search", "", "@search")) },

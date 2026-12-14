@@ -376,13 +376,65 @@ class Haptics(ctx: Context) {
 }
 
 
-/** Chạm đồng hồ trên banner: mở app đồng hồ. */
+/** Các app đồng hồ phổ biến (dự phòng khi máy không có app nào xử lý intent báo thức chuẩn). */
+private val CLOCK_PACKAGES = listOf(
+    "com.google.android.deskclock",
+    "com.sec.android.app.clockpackage",
+    "com.android.deskclock",
+    "com.coloros.alarmclock",
+    "com.oplus.alarmclock",
+    "com.oneplus.deskclock",
+    "com.android.BBKClock",
+    "com.vivo.alarmclock",
+    "com.huawei.deskclock",
+    "com.hihonor.deskclock",
+    "com.miui.clock",
+    "com.asus.deskclock",
+    "com.motorola.blur.alarmclock",
+    "com.lge.clock",
+    "com.sonyericsson.organizer",
+    "com.nothing.deskclock"
+)
+
+/** Chạm đồng hồ trên banner: mở app đồng hồ (thử intent chuẩn -> app đồng hồ quen thuộc -> app có tên "clock"/"đồng hồ"). */
 fun openClock(ctx: Context) {
+    fun start(i: Intent?): Boolean {
+        if (i == null) return false
+        return try {
+            ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+    val pm = ctx.packageManager
+    // 1) intent chuẩn của Android
+    for (act in listOf(
+        android.provider.AlarmClock.ACTION_SHOW_ALARMS,
+        android.provider.AlarmClock.ACTION_SHOW_TIMERS,
+        android.provider.AlarmClock.ACTION_SET_ALARM
+    )) {
+        if (start(Intent(act))) return
+    }
+    // 2) app đồng hồ của các hãng
+    for (p in CLOCK_PACKAGES) {
+        if (start(try { pm.getLaunchIntentForPackage(p) } catch (_: Throwable) { null })) return
+    }
+    // 3) quét app có icon launcher mà tên gói / tên hiển thị giống app đồng hồ
     try {
-        ctx.startActivity(
-            Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-    } catch (_: Exception) {
+        val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val found = pm.queryIntentActivities(q, 0).firstOrNull { ri ->
+            val pkg = ri.activityInfo.packageName.lowercase()
+            val label = ri.loadLabel(pm).toString().lowercase()
+            pkg.contains("clock") || pkg.contains("alarm") ||
+                label == "clock" || label == "đồng hồ" || label.contains("báo thức") || label.contains("alarm")
+        }
+        if (found != null && start(pm.getLaunchIntentForPackage(found.activityInfo.packageName))) return
+    } catch (_: Throwable) {
+    }
+    try {
+        android.widget.Toast.makeText(ctx, "Không tìm thấy app đồng hồ", android.widget.Toast.LENGTH_SHORT).show()
+    } catch (_: Throwable) {
     }
 }
 
