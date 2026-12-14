@@ -1053,8 +1053,9 @@ fun HomePage(
             Modifier
                 .align(Alignment.TopCenter)
                 .offset {
-                    // trung điểm khoảng trống từ mép trên màn hình tới đỉnh bảng Apps (bảng cách Box 16dp)
-                    val cy = (16.dp.toPx() - boxTop) / 2f
+                    // chấm nằm ở 3/4 khoảng trống từ mép trên màn hình tới đỉnh bảng Apps (hạ thêm 1/2 so với trung điểm);
+                    // bảng Apps giữ nguyên vị trí (bảng cách Box 16dp)
+                    val cy = (16.dp.toPx() - boxTop) * 0.75f
                     IntOffset(0, (cy - 3.5.dp.toPx()).roundToInt())
                 }
         )
