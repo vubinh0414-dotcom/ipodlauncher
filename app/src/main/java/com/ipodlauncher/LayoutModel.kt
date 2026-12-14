@@ -162,12 +162,22 @@ fun latestNotif(e: ListEntry, notifs: Map<String, List<NotifItem>>): Long = when
     is FolderEntry -> e.apps.maxOfOrNull { notifs[it.nkey]?.firstOrNull()?.time ?: -1L } ?: -1L
 }
 
-/** Chỉ dùng cho Home: mục có thông báo nổi lên đầu, thông báo mới nhất ở trên cùng. */
+fun hasMedia(e: ListEntry, notifs: Map<String, List<NotifItem>>): Boolean = when (e) {
+    is AppEntry -> notifs[e.app.nkey]?.any { it.isMedia } == true
+    is FolderEntry -> e.apps.any { a -> notifs[a.nkey]?.any { it.isMedia } == true }
+}
+
+/**
+ * Chỉ dùng cho Home: app đang phát media nổi lên trước (kể cả khi app khác có thông báo mới hơn),
+ * rồi tới mục có thông báo (mới nhất ở trên), rồi phần còn lại. App ghim (floatPinned) vẫn nằm trên cả media.
+ */
 fun floatNotified(entries: List<ListEntry>, notifs: Map<String, List<NotifItem>>): List<ListEntry> {
-    val withN = entries.filter { latestNotif(it, notifs) >= 0L }
+    val media = entries.filter { hasMedia(it, notifs) }
         .sortedByDescending { latestNotif(it, notifs) }
-    val rest = entries.filter { latestNotif(it, notifs) < 0L }
-    return withN + rest
+    val withN = entries.filter { !hasMedia(it, notifs) && latestNotif(it, notifs) >= 0L }
+        .sortedByDescending { latestNotif(it, notifs) }
+    val rest = entries.filter { !hasMedia(it, notifs) && latestNotif(it, notifs) < 0L }
+    return media + withN + rest
 }
 
 /** App ghim luôn nằm trên cùng (cái ghim sau cùng ở trên cùng), trên cả app có thông báo. */

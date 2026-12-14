@@ -35,7 +35,9 @@ data class NotifItem(
     val clearable: Boolean,
     val actions: List<NotifAction> = emptyList(),
     /** Toàn bộ tin nhắn của cuộc hội thoại (MessagingStyle / InboxStyle), cũ -> mới. Rỗng nếu thông báo thường. */
-    val lines: List<String> = emptyList()
+    val lines: List<String> = emptyList(),
+    /** Thông báo của trình phát media (MediaStyle): launcher hiện bubble đang phát thay vì số. */
+    val isMedia: Boolean = false
 )
 
 /** Gửi PendingIntent từ launcher (Android 14+ cần cho phép rõ ràng việc mở Activity). */
@@ -310,8 +312,10 @@ class NotifService : NotificationListenerService() {
         for (sbn in list) {
             val n = sbn.notification ?: continue
             if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) continue
-            if (sbn.isOngoing) continue
             val ex = n.extras
+            val isMedia = (ex?.getString(Notification.EXTRA_TEMPLATE) ?: "").endsWith("MediaStyle") ||
+                ex?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true
+            if (sbn.isOngoing && !isMedia) continue
             val title = ex?.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
             val text = (ex?.getCharSequence(Notification.EXTRA_BIG_TEXT)
                 ?: ex?.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
@@ -325,7 +329,7 @@ class NotifService : NotificationListenerService() {
             map.getOrPut(sbn.packageName + "|" + uidOf(this, sbn.user)) { mutableListOf() }.add(
                 NotifItem(
                     sbn.key, sbn.packageName, title, text, sbn.postTime,
-                    n.contentIntent, sbn.isClearable, acts, lines
+                    n.contentIntent, sbn.isClearable, acts, lines, isMedia
                 )
             )
         }

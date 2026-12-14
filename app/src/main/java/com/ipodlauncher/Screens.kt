@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -1424,7 +1425,8 @@ fun AppList(
                     is DApp -> AppRow(
                         d = d,
                         selected = rowSel,
-                        count = notifs[d.app.nkey]?.size ?: 0,
+                        count = (notifs[d.app.nkey]?.count { !it.isMedia } ?: 0),
+                        media = notifs[d.app.nkey]?.firstOrNull { it.isMedia },
                         hasWidget = !widgets[d.app.nkey].isNullOrEmpty(),
                         open = expanded.contains(d.expandKey),
                         pinned = d.folderId == null && pinnedKeys.contains(d.app.key),
@@ -1441,7 +1443,8 @@ fun AppList(
                         d = d,
                         selected = rowSel,
                         open = expanded.contains(d.expandKey),
-                        count = folderNotifCount(d, notifs),
+                        count = d.apps.sumOf { a -> notifs[a.nkey]?.count { !it.isMedia } ?: 0 },
+                        media = d.apps.firstNotNullOfOrNull { a -> notifs[a.nkey]?.firstOrNull { it.isMedia } },
                         pal = pal,
                         hlBrush = hlBrush,
                         rowMod = frame,
@@ -1592,6 +1595,7 @@ private fun AppRow(
     d: DApp,
     selected: Boolean,
     count: Int,
+    media: NotifItem?,
     hasWidget: Boolean,
     open: Boolean,
     pinned: Boolean,
@@ -1658,9 +1662,10 @@ private fun AppRow(
             CheckDot(isChecked, pal)
         } else {
             if (pinned) PinBadge(pal)
+            if (media != null) MediaBubble(mediaTitle(media), pal) { onBadge() }
             if (count > 0) {
                 NotifBadge(count, pal, open) { onBadge() }
-            } else if (hasWidget) {
+            } else if (hasWidget && media == null) {
                 // app chỉ có widget: nút tròn với mũi tên (bấm để bung / thu widget)
                 NotifBadge(0, pal, open) { onBadge() }
             }
@@ -1765,6 +1770,7 @@ private fun FolderRow(
     selected: Boolean,
     open: Boolean,
     count: Int,
+    media: NotifItem?,
     pal: Palette,
     hlBrush: Brush,
     rowMod: Modifier,
@@ -1805,6 +1811,7 @@ private fun FolderRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
+        if (media != null) MediaBubble(mediaTitle(media), pal) { onBadge() }
         if (count > 0) {
             NotifBadge(count, pal) { onBadge() }
         }
@@ -2049,6 +2056,64 @@ private fun NotifRow(
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
+        }
+    }
+}
+
+private fun mediaTitle(n: NotifItem): String =
+    n.title.ifBlank { n.text }.ifBlank { "Đang phát" }
+
+/** Bubble "đang phát media" (như chip media trên thanh trạng thái): viên thuốc nổi cùng kiểu với badge số, kèm tên bài / chương. */
+@Composable
+private fun MediaBubble(title: String, pal: Palette, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier
+            .height(36.dp)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            Modifier
+                .widthIn(max = 150.dp)
+                .height(26.dp)
+                .shadow(2.dp, shape)
+                .clip(shape)
+                .background(Brush.verticalGradient(listOf(pal.headerTop, pal.headerBottom)))
+                .border(
+                    1.dp,
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.05f))
+                    ),
+                    shape
+                )
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 3 vạch equalizer
+            Canvas(Modifier.size(width = 11.dp, height = 11.dp)) {
+                val bw = 2.2.dp.toPx()
+                val gap = (size.width - bw * 3f) / 2f
+                val hs = floatArrayOf(0.55f, 1f, 0.75f)
+                for (i in 0..2) {
+                    val h = size.height * hs[i]
+                    drawRoundRect(
+                        color = pal.screenFg,
+                        topLeft = Offset(i * (bw + gap), size.height - h),
+                        size = Size(bw, h),
+                        cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                    )
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                title,
+                color = pal.screenFg,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
