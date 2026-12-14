@@ -56,12 +56,15 @@ fun ClickWheel(
     onStep: (Int) -> Unit,
     onButton: (Int) -> Unit,
     onCenter: () -> Unit,
-    onCenterLong: () -> Unit = {}
+    onCenterLong: () -> Unit = {},
+    /** Nhấn giữ 1 nút ngoài vành (0 trên, 1 trái, 2 phải, 3 dưới); trả true nếu nút đó có chức năng nhấn giữ. */
+    onButtonLong: (Int) -> Boolean = { false }
 ) {
     val uStep = rememberUpdatedState(onStep)
     val uButton = rememberUpdatedState(onButton)
     val uCenter = rememberUpdatedState(onCenter)
     val uCenterLong = rememberUpdatedState(onCenterLong)
+    val uButtonLong = rememberUpdatedState(onButtonLong)
     val scope = rememberCoroutineScope()
     val tm = rememberTextMeasurer()
 
@@ -107,6 +110,11 @@ fun ClickWheel(
                     var longDone = false
                     var lastPos = down.position
                     val inCenter = dist0 < r * CENTER_FRAC
+                    val btnIdx = when {
+                        inCenter -> -1
+                        abs(d0.x) > abs(d0.y) -> if (d0.x < 0) 1 else 2
+                        else -> if (d0.y < 0) 0 else 3
+                    }
                     val t0 = SystemClock.uptimeMillis()
                     val n0 = nrm(down.position)
                     tilt(n0.x, n0.y, true)
@@ -116,7 +124,7 @@ fun ClickWheel(
                     try {
                         while (true) {
                             // nhấn giữ nút giữa (không xoay) => onCenterLong
-                            val canLong = inCenter && !rotated && !longDone
+                            val canLong = !rotated && !longDone
                             val ev = if (canLong) {
                                 val left = viewConfiguration.longPressTimeoutMillis - (SystemClock.uptimeMillis() - t0)
                                 if (left <= 0L) {
@@ -133,10 +141,15 @@ fun ClickWheel(
                             }
                             if (ev == null) {
                                 longDone = true
-                                if ((lastPos - c).getDistance() < r * CENTER_FRAC) {
+                                if (inCenter) {
+                                    if ((lastPos - c).getDistance() < r * CENTER_FRAC) {
+                                        longFired = true
+                                        haptics.click()
+                                        uCenterLong.value()
+                                    }
+                                } else if (uButtonLong.value(btnIdx)) {
                                     longFired = true
                                     haptics.click()
-                                    uCenterLong.value()
                                 }
                                 continue
                             }
@@ -174,10 +187,8 @@ fun ClickWheel(
                         haptics.click()
                         if (inCenter) {
                             uCenter.value()
-                        } else if (abs(d0.x) > abs(d0.y)) {
-                            if (d0.x < 0) uButton.value(1) else uButton.value(2)
                         } else {
-                            if (d0.y < 0) uButton.value(0) else uButton.value(3)
+                            uButton.value(btnIdx)
                         }
                     }
                 }

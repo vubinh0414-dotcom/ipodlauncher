@@ -801,6 +801,16 @@ fun HomePage(
         }
     }
 
+    // Nhấn giữ nút ngoài vành: "Tắt thông báo đang trỏ" => tắt tất cả (trừ đã ghim)
+    fun handleButtonLong(i: Int): Boolean {
+        val a = buttons.getOrNull(i) ?: return false
+        if (a.type == "dismiss1") {
+            dismissEverything()
+            return true
+        }
+        return false
+    }
+
     fun onDropItem(dragged: DItem, hoverKey: String?) {
         if (dragged !is DApp || hoverKey == null) return
         val h = display.firstOrNull { it.key == hoverKey } ?: return
@@ -1037,13 +1047,16 @@ fun HomePage(
             labelColor = pal.label,
             shadow = pal.shadow,
             labels = buttons.mapIndexed { i, b ->
-                if ((i == 1 || i == 2) && b.type == "page") (if (i == 1) "◀◀" else "▶▶") else b.label
+                if ((i == 1 || i == 2) && b.type == "page") (if (i == 1) "◀◀" else "▶▶")
+                else if (b.type == "dismiss1" || b.type == "dismissall") "@dismissall"
+                else b.label
             },
             haptics = haptics,
             onStep = { move(it) },
             onButton = { handleButton(it) },
             onCenter = { centerTap() },
-            onCenterLong = { centerLong() }
+            onCenterLong = { centerLong() },
+            onButtonLong = { handleButtonLong(it) }
         )
         Spacer(Modifier.height(10.dp))
     }
@@ -2108,7 +2121,7 @@ fun describe(a: BtnAction?): String {
         "swap" -> "Đổi qua lại Apps ↔ All Apps"
         "search" -> "Tìm kiếm"
         "checkall" -> "Mở tất cả thông báo"
-        "dismiss1" -> "Tắt thông báo đang trỏ (✕)"
+        "dismiss1" -> "Tắt thông báo đang trỏ (nhấn giữ: tắt tất cả)"
         "dismissall" -> "Tắt tất cả thông báo (trừ đã ghim)"
         "app" -> "App: " + a.label
         "shortcut" -> "Shortcut: " + a.label
@@ -2166,8 +2179,7 @@ fun ActionPicker(
             PickItem("Cuộn xuống 1 trang") { onPick(BtnAction("pgdn", "", "▶▶")) },
             PickItem("Cài đặt (MENU)") { onPick(BtnAction("settings", "", "MENU")) },
             PickItem("Mở tất cả thông báo (nhãn vẫn là MENU)") { onPick(BtnAction("checkall", "", "MENU")) },
-            PickItem("Tắt thông báo đang trỏ (icon ✕)") { onPick(BtnAction("dismiss1", "", "@dismiss1")) },
-            PickItem("Tắt tất cả thông báo (icon 3 gạch)") { onPick(BtnAction("dismissall", "", "@dismissall")) },
+            PickItem("Tắt thông báo đang trỏ (nhấn giữ: tắt tất cả, trừ đã ghim)") { onPick(BtnAction("dismiss1", "", "@dismissall")) },
             PickItem("Không làm gì") { onPick(BtnAction("none", "", "")) }
         )
     }
