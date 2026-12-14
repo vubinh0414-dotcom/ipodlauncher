@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -60,11 +61,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
@@ -86,11 +90,14 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate as rotateDraw
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -108,6 +115,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 val LocalLauncher = staticCompositionLocalOf<(AppInfo, Rect) -> Unit> { { _, _ -> } }
@@ -136,6 +144,7 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
     var fullscreen by remember { mutableStateOf(prefs.fullscreen()) }
     var sysAnim by remember { mutableStateOf(prefs.sysAnim()) }
     var hidden by remember { mutableStateOf(prefs.hidden()) }
+    var pinnedApps by remember { mutableStateOf(prefs.pinnedApps()) }
     var panelRect by remember { mutableStateOf(Rect.Zero) }
     var anim by remember { mutableStateOf<LaunchAnim?>(null) }
     val progress = remember { Animatable(0f) }
@@ -292,6 +301,11 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
                     },
                     mode = mode,
                     onMode = { mode = it },
+                    pinned = pinnedApps,
+                    onTogglePin = { app ->
+                        pinnedApps = if (pinnedApps.contains(app.key)) pinnedApps - app.key else listOf(app.key) + pinnedApps
+                        prefs.savePinnedApps(pinnedApps)
+                    },
                     pal = pal,
                     buttons = buttons,
                     fullscreen = fullscreen,
@@ -406,6 +420,8 @@ fun HomePage(
     onHide: (AppInfo) -> Unit,
     mode: Int,
     onMode: (Int) -> Unit,
+    pinned: List<String>,
+    onTogglePin: (AppInfo) -> Unit,
     pal: Palette,
     buttons: List<BtnAction>,
     fullscreen: Boolean,
@@ -425,7 +441,8 @@ fun HomePage(
     val drag = remember { DragCtl() }
     val hl = remember { HlCtl() }
     val reply = remember { ReplyCtl() }
-    var selected by remember { mutableIntStateOf(0) }
+    var selState by remember { mutableIntStateOf(0) }
+    var anchor by remember { mutableStateOf<String?>(null) } // khoá của điểm dừng con trỏ (bền khi danh sách đổi)
     var query by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     var listBounds by remember { mutableStateOf(Rect.Zero) }
@@ -450,7 +467,7 @@ fun HomePage(
     val entries: List<ListEntry> =
         if (searching) searchEntries
         else if (mode == 1) allEntries
-        else floatNotified(baseEntries, notifs)
+        else floatPinned(floatNotified(baseEntries, notifs), pinned)
     val display = buildDisplay(entries, expanded, notifs, widgetMap)
     val selectable = display.filter { it is DApp || it is DFolder || it is DNotif }
 
@@ -467,6 +484,28 @@ fun HomePage(
     val footer: String? =
         if (searching && query.isNotBlank()) "Tìm \"" + query + "\" trên Google" else null
     val maxIndex = stops.size - 1 + (if (footer != null) 1 else 0)
+
+    // Con trỏ bám theo dòng (không theo số thứ tự): thêm / bớt dòng phía trên, kéo thả, thông báo mới... không làm nó nhảy
+    fun anchorAt(i: Int): String? =
+        if (footer != null && i == stops.size) "footer"
+        else stops.getOrNull(i)?.let { it.item.key + "#" + it.sub }
+    val remapped: Int = anchor?.let { a ->
+        if (a == "footer") (if (footer != null) stops.size else -1)
+        else stops.indexOfFirst { it.item.key + "#" + it.sub == a }
+    } ?: -1
+    val selected: Int = if (remapped >= 0) remapped else selState
+    SideEffect {
+        if (remapped >= 0) {
+            if (remapped != selState) selState = remapped
+        } else {
+            val a = anchorAt(selState)
+            if (a != anchor) anchor = a
+        }
+    }
+    fun setSel(i: Int) {
+        selState = i
+        anchor = anchorAt(i)
+    }
     val curStop: Stop? = stops.getOrNull(selected)
     val selectedKey: String? = curStop?.item?.key
     val selectedSub: Int = curStop?.sub ?: -1
@@ -499,7 +538,7 @@ fun HomePage(
         }
     }
     LaunchedEffect(query, searching, mode) {
-        selected = 0
+        setSel(0)
         state.scrollToItem(0)
     }
     LaunchedEffect(mode) {
@@ -508,11 +547,12 @@ fun HomePage(
         checked = emptySet()
     }
     LaunchedEffect(maxIndex) {
-        if (maxIndex >= 0 && selected > maxIndex) selected = maxIndex
+        if (maxIndex >= 0 && selected > maxIndex) setSel(maxIndex)
     }
     // Vạch xanh đứng yên ở mép trên / mép dưới khi danh sách phải trôi sang trang;
     // chỉ chữ + icon trôi qua vạch (vạch là vị trí, không dính vào dòng).
     LaunchedEffect(selected, display.size) {
+        if (drag.item != null) return@LaunchedEffect // đang kéo thả: danh sách tự cuộn theo ngón tay
         val li = lazyIndexOfSelected()
         if (li < 0) return@LaunchedEffect
         val myId = ++hl.runId
@@ -568,7 +608,7 @@ fun HomePage(
 
     fun move(delta: Int) {
         if (maxIndex < 0) return
-        selected = (selected + delta).coerceIn(0, maxIndex)
+        setSel((selected + delta).coerceIn(0, maxIndex))
     }
 
     // Nút ◀◀ / ▶▶: nhảy 7 dòng (không tính các nút chức năng của thông báo)
@@ -577,12 +617,49 @@ fun HomePage(
         val footerExtra = if (footer != null) 1 else 0
         val cur = if (curStop != null) selectable.indexOf(curStop.item) else selectable.size
         val t = (cur + dir * 7).coerceIn(0, selectable.size - 1 + footerExtra)
-        selected = if (t >= selectable.size) stops.size else firstStop[t]
+        setSel(if (t >= selectable.size) stops.size else firstStop[t])
     }
 
     fun scrollTop() {
-        selected = 0
+        setSel(0)
         scope.launch { state.animateScrollToItem(0) }
+    }
+
+    // Chạm trực tiếp vào bảng: con trỏ vành tròn chuyển theo dòng vừa chạm
+    fun selectKeyStop(key: String) {
+        val i = stops.indexOfFirst { it.item.key == key && it.sub == -1 }
+        if (i >= 0) setSel(i)
+    }
+
+    fun selectNotifStop(nk: String) {
+        val i = stops.indexOfFirst { (it.item as? DNotif)?.n?.key == nk && it.sub == -1 }
+        if (i >= 0) setSel(i)
+    }
+
+    // Sau khi cuộn bằng tay: nếu dòng đang trỏ đã trôi ra ngoài màn hình thì kéo con trỏ vào trong màn hình
+    fun snapSelectionToViewport() {
+        if (hl.fixed || stops.isEmpty() || drag.item != null) return
+        val info = state.layoutInfo
+        val vis = info.visibleItemsInfo
+        if (vis.isEmpty()) return
+        val vs = info.viewportStartOffset
+        val ve = info.viewportEndOffset
+        val curLi = lazyIndexOfSelected()
+        val cur = vis.firstOrNull { it.index == curLi }
+        if (cur != null && cur.offset >= vs && cur.offset + cur.size <= ve) return
+        val fully = vis.filter {
+            val d = display.getOrNull(it.index)
+            it.offset >= vs && it.offset + it.size <= ve && (d is DApp || d is DFolder || d is DNotif)
+        }
+        val above = if (cur != null) cur.offset < vs else curLi < vis.first().index
+        val pick = (if (above) fully.firstOrNull() else fully.lastOrNull()) ?: return
+        selectKeyStop(display[pick.index].key)
+    }
+    val snapNow by rememberUpdatedState<() -> Unit> { snapSelectionToViewport() }
+    LaunchedEffect(state) {
+        snapshotFlow { state.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling) snapNow()
+        }
     }
 
     fun doGoogle() {
@@ -615,7 +692,7 @@ fun HomePage(
         if (a.remote != null) reply.toggle(item.key, sub) else sendPending(ctx, a.pi)
     }
 
-    // Nhấn 1 lần nút giữa: app / thư mục => mở / đóng list thông báo (app không có thông báo => mở app);
+    // Nhấn 1 lần nút giữa: app / thư mục => mở / đóng thông báo + widget (app không có cả hai => mở app);
     // thông báo => mở thông báo; đang ở nút chức năng của thông báo => bấm nút đó.
     fun centerTap() {
         val st = stops.getOrNull(selected)
@@ -627,7 +704,8 @@ fun HomePage(
             is DFolder -> toggle(item.expandKey)
             is DApp -> {
                 val l = notifs[item.app.nkey]
-                if (!l.isNullOrEmpty()) toggle(item.expandKey) else launchShown(item.app, selectedRect())
+                val hasW = !widgetMap[item.app.nkey].isNullOrEmpty()
+                if (!l.isNullOrEmpty() || hasW) toggle(item.expandKey) else launchShown(item.app, selectedRect())
             }
             is DNotif -> if (st.sub >= 0) runNotifAction(item, st.sub) else openNotif(item.n)
             is DWidget -> {}
@@ -725,8 +803,82 @@ fun HomePage(
         }
     }
 
-    val statusLead: @Composable () -> Unit = { StatusTime(pal.screenFg) }
-    val statusTrail: @Composable () -> Unit = { StatusIcons(pal.screenFg) }
+    // Kéo thả: các dòng khác nhường chỗ (đổi thứ tự trực tiếp), rê vào giữa dòng ~0,35s thì gộp thư mục,
+    // kéo sát mép trên / dưới thì danh sách tự cuộn.
+    val dens = LocalDensity.current
+    val displayNow by rememberUpdatedState(display)
+    val layoutNow by rememberUpdatedState(layout)
+    val modeNow by rememberUpdatedState(mode)
+    val onLayoutNow by rememberUpdatedState(onLayout)
+    val searchAppsNow by rememberUpdatedState(searchApps)
+    LaunchedEffect(drag.item) {
+        val di = drag.item as? DApp ?: return@LaunchedEffect
+        var candKey: String? = null
+        var since = 0L
+        while (true) {
+            delay(16)
+            val p = drag.pos
+            val lb = listBounds
+            if (lb.height <= 0f) continue
+            val edge = 64f * dens.density
+            val maxStep = 12f * dens.density
+            val dyTop = lb.top + edge - p.y
+            val dyBot = p.y - (lb.bottom - edge)
+            val step = when {
+                dyTop > 0f -> -maxStep * (dyTop / edge).coerceIn(0f, 1f)
+                dyBot > 0f -> maxStep * (dyBot / edge).coerceIn(0f, 1f)
+                else -> 0f
+            }
+            if (step != 0f) state.scrollBy(step)
+            val ly = p.y - lb.top
+            val under = state.layoutInfo.visibleItemsInfo.firstOrNull { ly >= it.offset && ly < it.offset + it.size }
+            val t = under?.let { displayNow.getOrNull(it.index) }
+            var cand: String? = null
+            if (under != null && t != null && t.key != di.key && (t is DApp || t is DFolder)) {
+                val rel = (ly - under.offset) / under.size.toFloat()
+                val canReorder = modeNow == 0 && di.folderId == null && t.depth == 0
+                if (!canReorder) {
+                    cand = t.key
+                } else {
+                    val selfIdx = displayNow.indexOfFirst { it.key == di.key }
+                    val above = under.index < selfIdx
+                    // phía xa của dòng đích (so với app đang kéo) = đổi chỗ; phía gần = chờ để gộp thư mục
+                    val reorderZone = if (above) rel < 0.5f else rel > 0.5f
+                    if (reorderZone) {
+                        val lay = layoutNow ?: defaultLayout(searchAppsNow)
+                        val tok = if (t is DApp) "a:" + t.app.key else "f:" + (t as DFolder).id
+                        val nl = lay.moveTo("a:" + di.app.key, tok, !above)
+                        if (nl != lay) onLayoutNow(nl)
+                    } else {
+                        cand = t.key
+                    }
+                }
+            }
+            val now = System.nanoTime() / 1_000_000L
+            if (cand != candKey) {
+                candKey = cand
+                since = now
+                if (drag.hover != null) drag.hover = null
+            } else if (cand != null && now - since >= 350L && drag.hover != cand) {
+                drag.hover = cand
+            }
+        }
+    }
+
+    val statusLead: @Composable () -> Unit = {
+        Box(
+            Modifier
+                .clickable { openClock(ctx) }
+                .padding(vertical = 9.dp)
+        ) { StatusTime(pal.screenFg) }
+    }
+    val statusTrail: @Composable () -> Unit = {
+        Box(
+            Modifier
+                .clickable { openSystemSettings(ctx) }
+                .padding(vertical = 9.dp, horizontal = 2.dp)
+        ) { StatusIcons(pal.screenFg) }
+    }
 
     val cancelSelect: @Composable () -> Unit = {
         Text(
@@ -759,7 +911,7 @@ fun HomePage(
     }
     val allTrail: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (fullscreen) StatusIcons(pal.screenFg)
+            if (fullscreen) statusTrail()
             Text(
                 "+",
                 color = pal.screenFg,
@@ -775,7 +927,8 @@ fun HomePage(
     val hdrTrailing: (@Composable () -> Unit)? =
         if (mode == 1) (if (selectMode) createFolderBtn else allTrail) else if (fullscreen) statusTrail else null
 
-    Box(Modifier.fillMaxSize()) {
+    var boxTop by remember { mutableFloatStateOf(0f) }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { boxTop = it.positionInWindow().y }) {
     Column(
         Modifier
             .fillMaxSize()
@@ -820,12 +973,14 @@ fun HomePage(
                 footer = footer,
                 onFooter = { doGoogle() },
                 widgets = widgetMap,
+                pinnedKeys = pinned.toSet(),
                 drag = if (searching) null else drag,
                 hl = hl,
                 reply = reply,
                 selectMode = selectMode && mode == 1,
                 checked = checked,
                 onTap = { item, r ->
+                    selectKeyStop(item.key)
                     when (item) {
                         is DApp -> {
                             if (selectMode && mode == 1) {
@@ -840,17 +995,27 @@ fun HomePage(
                     }
                 },
                 onBadge = { item ->
+                    selectKeyStop(item.key)
                     when (item) {
                         is DApp -> toggle(item.expandKey)
                         is DFolder -> toggle(item.expandKey)
                         else -> {}
                     }
                 },
-                onLong = { item -> menuTarget = item },
+                onLong = { item ->
+                    selectKeyStop(item.key)
+                    menuTarget = item
+                },
                 onMenuCancel = { menuTarget = null },
                 onDrop = { dragged, hk -> onDropItem(dragged, hk) },
-                onNotifClick = { n -> openNotif(n) },
-                onNotifDismiss = { n -> NotifStore.remove(n) }
+                onNotifClick = { n ->
+                    selectNotifStop(n.key)
+                    openNotif(n)
+                },
+                onNotifDismiss = { n ->
+                    selectNotifStop(n.key)
+                    NotifStore.remove(n)
+                }
             )
         }
         Spacer(Modifier.height(30.dp))
@@ -872,7 +1037,16 @@ fun HomePage(
         Spacer(Modifier.height(10.dp))
     }
     if (!searching) {
-        PageDots(mode, pal, Modifier.align(Alignment.TopCenter).padding(top = 4.dp))
+        PageDots(
+            mode, pal,
+            Modifier
+                .align(Alignment.TopCenter)
+                .offset {
+                    // trung điểm khoảng trống từ mép trên màn hình tới đỉnh bảng Apps (bảng cách Box 16dp)
+                    val cy = (16.dp.toPx() - boxTop) / 2f
+                    IntOffset(0, (cy - 3.5.dp.toPx()).roundToInt())
+                }
+        )
     }
     }
 
@@ -886,7 +1060,14 @@ fun HomePage(
             allLayout = allLayout,
             onAllLayout = onAllLayout,
             onHide = onHide,
-            onDismiss = { menuTarget = null }
+            onDismiss = { menuTarget = null },
+            pinned = (t as? DApp)?.let { pinned.contains(it.app.key) } == true,
+            onPin = { app ->
+                if (!pinned.contains(app.key) && layout != null && !layout.homeKeys().contains(app.key)) {
+                    onLayout(layout.addApp(app.key))
+                }
+                onTogglePin(app)
+            }
         )
     }
 
@@ -1102,6 +1283,7 @@ fun AppList(
     expanded: Set<String>,
     modifier: Modifier = Modifier,
     widgets: Map<String, List<WidgetItem>> = emptyMap(),
+    pinnedKeys: Set<String> = emptySet(),
     footer: String? = null,
     onFooter: () -> Unit = {},
     drag: DragCtl? = null,
@@ -1141,6 +1323,7 @@ fun AppList(
                 // ranh giới sắc mảnh giữa lớp ngoài và lớp "cửa" bên trong
                 val frame = Modifier
                     .animateItem(fadeInSpec = null, fadeOutSpec = null)
+                    .then(if (drag?.item?.key == d.key) Modifier.alpha(0.35f) else Modifier)
                     .fillMaxWidth()
                     .background(bg)
                     .then(if (hover) Modifier.background(pal.highlight.copy(alpha = 0.35f)) else Modifier)
@@ -1198,10 +1381,7 @@ fun AppList(
                     },
                     onMove = { p ->
                         if (canDrag) {
-                            drag?.let { dc ->
-                                dc.pos = p
-                                dc.hover = findHover(dc, display, d.key, p)
-                            }
+                            drag?.pos = p
                         }
                     },
                     onEnd = { moved ->
@@ -1222,6 +1402,7 @@ fun AppList(
                         count = notifs[d.app.nkey]?.size ?: 0,
                         hasWidget = !widgets[d.app.nkey].isNullOrEmpty(),
                         open = expanded.contains(d.expandKey),
+                        pinned = d.folderId == null && pinnedKeys.contains(d.app.key),
                         pal = pal,
                         hlBrush = hlBrush,
                         rowMod = frame,
@@ -1388,6 +1569,7 @@ private fun AppRow(
     count: Int,
     hasWidget: Boolean,
     open: Boolean,
+    pinned: Boolean,
     pal: Palette,
     hlBrush: Brush,
     rowMod: Modifier,
@@ -1398,11 +1580,20 @@ private fun AppRow(
     onBadge: () -> Unit
 ) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
+    val coordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val cbs = rememberUpdatedState(cb)
+    // dòng đang bị kéo được ghim để không bị huỷ khi danh sách tự cuộn đẩy nó ra khỏi màn hình
+    val pinContainer = LocalPinnableContainer.current
+    val dragging = drag?.item?.key == d.key
+    DisposableEffect(dragging) {
+        val handle = if (dragging) pinContainer?.pin() else null
+        onDispose { handle?.release() }
+    }
     Row(
         rowMod
             .height(44.dp)
             .onGloballyPositioned {
+                coordsRef[0] = it
                 bounds = it.boundsInWindow()
                 drag?.bounds?.put(d.key, bounds)
             }
@@ -1411,7 +1602,11 @@ private fun AppRow(
                     onTap = { cbs.value.onTap(bounds) },
                     onHold = { cbs.value.onHold() },
                     onDragStart = { cbs.value.onDragStart() },
-                    onMove = { p -> cbs.value.onMove(Offset(bounds.left + p.x, bounds.top + p.y)) },
+                    onMove = { p ->
+                        val c = coordsRef[0]
+                        val w = if (c != null && c.isAttached) c.localToWindow(p) else Offset(bounds.left + p.x, bounds.top + p.y)
+                        cbs.value.onMove(w)
+                    },
                     onEnd = { m -> cbs.value.onEnd(m) }
                 )
             }
@@ -1436,11 +1631,38 @@ private fun AppRow(
         )
         if (selectMode) {
             CheckDot(isChecked, pal)
-        } else if (count > 0) {
-            NotifBadge(count, pal, open) { onBadge() }
-        } else if (hasWidget) {
-            // app chỉ có widget: nút tròn với mũi tên (bấm để bung / thu widget)
-            NotifBadge(0, pal, open) { onBadge() }
+        } else {
+            if (pinned) PinBadge(pal)
+            if (count > 0) {
+                NotifBadge(count, pal, open) { onBadge() }
+            } else if (hasWidget) {
+                // app chỉ có widget: nút tròn với mũi tên (bấm để bung / thu widget)
+                NotifBadge(0, pal, open) { onBadge() }
+            }
+        }
+    }
+}
+
+/** Nút tròn nổi chứa icon ghim (app đã ghim lên đầu), cùng kiểu với nút tròn thông báo. */
+@Composable
+private fun PinBadge(pal: Palette) {
+    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(26.dp)
+                .shadow(2.dp, CircleShape)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(pal.headerTop, pal.headerBottom)))
+                .border(
+                    1.dp,
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.05f))
+                    ),
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            PinIcon(true, pal.screenFg, Modifier)
         }
     }
 }

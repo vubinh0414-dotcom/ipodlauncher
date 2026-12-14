@@ -32,6 +32,17 @@ fun Layout.move(token: String, delta: Int): Layout {
     return copy(order = l)
 }
 
+/** Đặt token vào ngay trước / sau token đích (dùng khi kéo thả sắp xếp). */
+fun Layout.moveTo(token: String, target: String, after: Boolean): Layout {
+    val i = order.indexOf(token)
+    if (i < 0 || order.indexOf(target) < 0 || token == target) return this
+    val l = order.toMutableList()
+    l.removeAt(i)
+    val j = l.indexOf(target)
+    l.add(if (after) j + 1 else j, token)
+    return copy(order = l)
+}
+
 fun Layout.newFolder(name: String, key: String): Layout {
     val id = System.currentTimeMillis().toString()
     val idx = order.indexOf("a:" + key)
@@ -157,6 +168,17 @@ fun floatNotified(entries: List<ListEntry>, notifs: Map<String, List<NotifItem>>
         .sortedByDescending { latestNotif(it, notifs) }
     val rest = entries.filter { latestNotif(it, notifs) < 0L }
     return withN + rest
+}
+
+/** App ghim luôn nằm trên cùng (cái ghim sau cùng ở trên cùng), trên cả app có thông báo. */
+fun floatPinned(entries: List<ListEntry>, pinned: List<String>): List<ListEntry> {
+    if (pinned.isEmpty()) return entries
+    val top = ArrayList<ListEntry>()
+    for (k in pinned) {
+        entries.firstOrNull { it is AppEntry && it.app.key == k }?.let { if (!top.contains(it)) top.add(it) }
+    }
+    if (top.isEmpty()) return entries
+    return top + entries.filter { !top.contains(it) }
 }
 
 sealed class DItem {

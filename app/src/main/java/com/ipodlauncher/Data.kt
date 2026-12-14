@@ -313,6 +313,14 @@ class Prefs(ctx: Context) {
         sp.edit().putBoolean("sys_anim", b).apply()
     }
 
+    /** App ghim lên đầu danh sách Apps (khoá app, cái ghim sau cùng ở trên cùng). */
+    fun pinnedApps(): List<String> =
+        (sp.getString("pinned_apps", "") ?: "").split("\n").filter { it.isNotBlank() }
+
+    fun savePinnedApps(l: List<String>) {
+        sp.edit().putString("pinned_apps", l.joinToString("\n")).apply()
+    }
+
     fun hidden(): Set<String> =
         (sp.getString("hidden", "") ?: "").split("\n").filter { it.isNotBlank() }.toSet()
 
@@ -364,5 +372,24 @@ class Haptics(ctx: Context) {
             vib?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
         } catch (_: Exception) {
         }
+    }
+}
+
+
+/** Chạm đồng hồ trên banner: mở app đồng hồ. */
+fun openClock(ctx: Context) {
+    try {
+        ctx.startActivity(
+            Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (_: Exception) {
+    }
+}
+
+/** Chạm pin / sóng trên banner: mở app Cài đặt của hệ thống. */
+fun openSystemSettings(ctx: Context) {
+    try {
+        ctx.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {
     }
 }

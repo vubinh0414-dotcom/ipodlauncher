@@ -68,7 +68,9 @@ fun ItemMenu(
     allLayout: Layout?,
     onAllLayout: (Layout?) -> Unit,
     onHide: (AppInfo) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    pinned: Boolean = false,
+    onPin: (AppInfo) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val pal = LocalPalette.current
@@ -122,7 +124,14 @@ fun ItemMenu(
                     onDismiss()
                 })
             }
-            // 2) widget của app (ẩn dưới app, bung ra khi bấm nút tròn)
+            // 2) ghim lên đầu danh sách Apps
+            if (folderId == null) {
+                items.add(MenuItem(if (pinned) "Bỏ ghim" else "Ghim lên đầu") {
+                    onPin(app)
+                    onDismiss()
+                })
+            }
+            // 3) widget của app (ẩn dưới app, bung ra khi bấm nút tròn)
             if (wctl != null) {
                 items.add(MenuItem("Thêm widget…") {
                     onDismiss()
