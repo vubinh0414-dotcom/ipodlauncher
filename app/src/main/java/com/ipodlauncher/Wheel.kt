@@ -425,9 +425,9 @@ fun ClickWheel(
                     val cx = c.x + qx * big
                     val cy = c.y + qy * big
                     val sw = 2.2.dp.toPx()
-                    val len = 9.dp.toPx()
-                    val step = 2.dp.toPx()
-                    val gap = 4.dp.toPx()
+                    val len = 12.dp.toPx()
+                    val step = 2.5.dp.toPx()
+                    val gap = 5.5.dp.toPx()
                     for (k in -1..1) {
                         val x0 = cx - len / 2f + k * step
                         drawLine(labelColor, Offset(x0, cy + k * gap), Offset(x0 + len, cy + k * gap), sw, StrokeCap.Round)

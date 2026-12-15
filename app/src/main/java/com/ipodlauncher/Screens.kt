@@ -26,6 +26,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -127,6 +134,28 @@ import kotlinx.coroutines.launch
 val LocalLauncher = staticCompositionLocalOf<(AppInfo, Rect) -> Unit> { { _, _ -> } }
 
 class LaunchAnim(val app: AppInfo, val rect: Rect, val launched: Boolean)
+
+/** Trạng thái con trỏ + cuộn của từng trang (Apps / All Apps) để quay lại đúng chỗ cũ. */
+class ModeSnap(val anchor: String?, val sel: Int, val index: Int, val offset: Int)
+
+/** Lỗ camera ở mép trên (toạ độ cửa sổ, px). */
+class Hole(val top: Float, val bottom: Float, val cx: Float, val w: Float)
+
+/** Đọc đúng hình dạng lỗ camera (API 31+); null nếu máy không có / không đọc được. */
+fun cutoutTopHole(view: android.view.View): Hole? {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return null
+    return try {
+        val cut = view.rootWindowInsets?.displayCutout ?: return null
+        val path = cut.cutoutPath ?: return null
+        val rf = android.graphics.RectF()
+        path.computeBounds(rf, true)
+        if (rf.width() <= 0f || rf.height() <= 0f) return null
+        if (cut.safeInsetTop <= 0 || rf.bottom > cut.safeInsetTop + 2f) return null
+        Hole(rf.top, rf.bottom, rf.centerX(), rf.width())
+    } catch (_: Throwable) {
+        null
+    }
+}
 
 @Composable
 fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
@@ -231,6 +260,8 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
         }
     }
 
+    // Ở màn hình chính, back / vuốt back không làm gì (trước đây activity bị đóng rồi tạo lại nên icon biến mất)
+    BackHandler(enabled = true) { }
     BackHandler(enabled = mode != 0 && !searching) { mode = 0 }
     BackHandler(enabled = searching) { searching = false }
     BackHandler(enabled = showSettings) { showSettings = false }
@@ -258,6 +289,15 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
         }
     }
 
+    // Toàn màn hình + lỗ camera: khoảng từ mép trên tới lỗ camera = khoảng từ lỗ camera tới bảng Apps
+    val dens = LocalDensity.current
+    val cutTopPx = WindowInsets.displayCutout.getTop(dens)
+    val hole: Hole? = remember(fullscreen, cutTopPx) {
+        if (fullscreen && cutTopPx > 0) cutoutTopHole(view) else null
+    }
+    val holeTopPad = hole?.let {
+        with(dens) { (it.bottom + it.top - 16.dp.toPx()).coerceAtLeast(0f).toDp() }
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -286,8 +326,22 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .systemBarsPadding()
-                    .displayCutoutPadding()
+                    .then(
+                        if (hole != null && holeTopPad != null) {
+                            Modifier
+                                .windowInsetsPadding(
+                                    WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                                )
+                                .windowInsetsPadding(
+                                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                                )
+                                .padding(top = holeTopPad)
+                        } else {
+                            Modifier
+                                .systemBarsPadding()
+                                .displayCutoutPadding()
+                        }
+                    )
             ) {
                 HomePage(
                     apps = apps,
@@ -320,7 +374,8 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
                     onSearching = { searching = it },
                     onAction = { runAction(it) },
                     onSettings = { showSettings = true },
-                    onPanelRect = { panelRect = it }
+                    onPanelRect = { panelRect = it },
+                    hole = hole
                 )
             }
             wctl.pickerFor?.let { pa ->
@@ -436,7 +491,8 @@ fun HomePage(
     onSearching: (Boolean) -> Unit,
     onAction: (BtnAction) -> Unit,
     onSettings: () -> Unit,
-    onPanelRect: (Rect) -> Unit
+    onPanelRect: (Rect) -> Unit,
+    hole: Hole? = null
 ) {
     val ctx = LocalContext.current
     val launcher = LocalLauncher.current
@@ -451,6 +507,21 @@ fun HomePage(
     var selState by remember { mutableIntStateOf(0) }
     var anchor by remember { mutableStateOf<String?>(null) } // khoá của điểm dừng con trỏ (bền khi danh sách đổi)
     var query by remember { mutableStateOf("") }
+    // Mỗi trang nhớ riêng con trỏ + vị trí cuộn: đổi qua lại không nhảy lên đầu
+    val modeStore = remember { HashMap<Int, ModeSnap>() }
+    val modeTrack = remember { intArrayOf(mode, if (searching) 1 else 0, 0) } // [mode trước, đang tìm, vừa đổi trang]
+    val restoreSnap = remember { arrayOfNulls<ModeSnap>(1) }
+    if (modeTrack[0] != mode) {
+        if (modeTrack[1] == 0) {
+            Snapshot.withoutReadObservation {
+                modeStore[modeTrack[0]] = ModeSnap(anchor, selState, state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
+            }
+        }
+        restoreSnap[0] = modeStore[mode]
+        modeTrack[0] = mode
+        modeTrack[2] = 1
+    }
+    modeTrack[1] = if (searching) 1 else 0
     // mỗi trang (Apps / All Apps) giữ riêng danh sách dòng đang mở: lướt qua lại không làm đóng thông báo / widget
     var expandedHome by remember { mutableStateOf(emptySet<String>()) }
     var expandedAll by remember { mutableStateOf(emptySet<String>()) }
@@ -550,13 +621,28 @@ fun HomePage(
             focusManager.clearFocus()
         }
     }
-    LaunchedEffect(query, searching, mode) {
+    LaunchedEffect(query, searching) {
         setSel(0)
         state.scrollToItem(0)
     }
     LaunchedEffect(mode) {
         selectMode = false
         checked = emptySet()
+        if (modeTrack[2] == 1) {
+            modeTrack[2] = 0
+            val snap = restoreSnap[0]
+            restoreSnap[0] = null
+            if (!searching) {
+                if (snap != null) {
+                    selState = snap.sel
+                    anchor = snap.anchor
+                    state.scrollToItem(snap.index.coerceIn(0, (display.size - 1).coerceAtLeast(0)), snap.offset)
+                } else {
+                    setSel(0)
+                    state.scrollToItem(0)
+                }
+            }
+        }
     }
     LaunchedEffect(maxIndex) {
         if (maxIndex >= 0 && selected > maxIndex) setSel(maxIndex)
@@ -807,6 +893,10 @@ fun HomePage(
         val a = buttons.getOrNull(i) ?: return false
         if (a.type == "dismiss1") {
             dismissEverything()
+            return true
+        }
+        if (a.type == "checkall") {
+            scrollTop() // như chạm vào chữ "Apps": con trỏ + danh sách lên đầu
             return true
         }
         return false
@@ -1069,8 +1159,25 @@ fun HomePage(
                 .offset {
                     // chấm nằm ở 3/4 khoảng trống từ mép trên màn hình tới đỉnh bảng Apps (hạ thêm 1/2 so với trung điểm);
                     // bảng Apps giữ nguyên vị trí (bảng cách Box 16dp)
-                    val cy = (16.dp.toPx() - boxTop) * 0.75f
-                    IntOffset(0, (cy - 3.5.dp.toPx()).roundToInt())
+                    if (hole != null) {
+                        val panelTop = boxTop + 16.dp.toPx()
+                        val gap = panelTop - hole.bottom
+                        if (gap >= 10.dp.toPx()) {
+                            // chấm nằm giữa lỗ camera và bảng Apps
+                            val cyw = (hole.bottom + panelTop) / 2f
+                            IntOffset(0, (cyw - boxTop - 3.5.dp.toPx()).roundToInt())
+                        } else {
+                            // khe quá hẹp: đặt chấm bên phải lỗ camera, cùng độ cao với lỗ
+                            val cyw = (hole.top + hole.bottom) / 2f
+                            IntOffset(
+                                (hole.w / 2f + 22.dp.toPx()).roundToInt(),
+                                (cyw - boxTop - 3.5.dp.toPx()).roundToInt()
+                            )
+                        }
+                    } else {
+                        val cy = (16.dp.toPx() - boxTop) * 0.75f
+                        IntOffset(0, (cy - 3.5.dp.toPx()).roundToInt())
+                    }
                 }
         )
     }
