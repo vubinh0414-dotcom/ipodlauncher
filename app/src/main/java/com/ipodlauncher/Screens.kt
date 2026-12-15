@@ -558,6 +558,7 @@ fun HomePage(
     }
     var listBounds by remember { mutableStateOf(Rect.Zero) }
     var menuTarget by remember { mutableStateOf<DItem?>(null) }
+    var frameRect by remember { mutableStateOf(Rect.Zero) } // toàn khung Apps (cả thanh tiêu đề)
     var selectMode by remember { mutableStateOf(false) }
     var checked by remember { mutableStateOf(emptySet<String>()) }
     var naming by remember { mutableStateOf(false) }
@@ -1088,7 +1089,6 @@ fun HomePage(
     val hdrTrailing: (@Composable () -> Unit)? =
         if (mode == 1) (if (selectMode) createFolderBtn else allTrail) else if (fullscreen) statusTrail else null
 
-    var frameRect by remember { mutableStateOf(Rect.Zero) } // toàn khung Apps (cả thanh tiêu đề)
     var boxTop by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize().onGloballyPositioned { boxTop = it.positionInWindow().y }) {
     Column(
