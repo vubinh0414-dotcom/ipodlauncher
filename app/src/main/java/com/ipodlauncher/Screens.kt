@@ -180,10 +180,30 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
     var sysAnim by remember { mutableStateOf(prefs.sysAnim()) }
     var hidden by remember { mutableStateOf(prefs.hidden()) }
     var pinnedApps by remember { mutableStateOf(prefs.pinnedApps()) }
+    var popupMode by remember { mutableStateOf(prefs.popupMode()) }
     var panelRect by remember { mutableStateOf(Rect.Zero) }
     var anim by remember { mutableStateOf<LaunchAnim?>(null) }
     val progress = remember { Animatable(0f) }
     val visibleApps = remember(apps, hidden) { apps.filter { !hidden.contains(it.key) } }
+
+    // Shortcut mới ghim (Chrome, Thư mục bảo mật...) tự được thêm vào danh sách Apps
+    LaunchedEffect(apps) {
+        val pend = ShortcutStore.pendingHome(ctx)
+        if (pend.isNotEmpty() && apps.isNotEmpty()) {
+            val have = apps.map { it.key }.toSet()
+            val ready = pend.filter { have.contains(it) }
+            if (ready.isNotEmpty()) {
+                val base = homeLayout
+                if (base != null) {
+                    var l: Layout = base
+                    for (k in ready) if (!l.homeKeys().contains(k)) l = l.addApp(k)
+                    homeLayout = l
+                    prefs.saveLayout("home", l)
+                }
+                ShortcutStore.clearPending(ctx, ready)
+            }
+        }
+    }
 
     LaunchedEffect(dark) {
         val t = android.graphics.Color.TRANSPARENT
@@ -362,6 +382,11 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
                     },
                     mode = mode,
                     onMode = { mode = it },
+                    popupMode = popupMode,
+                    onTogglePopup = {
+                        popupMode = !popupMode
+                        prefs.savePopupMode(popupMode)
+                    },
                     pinned = pinnedApps,
                     onTogglePin = { app ->
                         pinnedApps = if (pinnedApps.contains(app.key)) pinnedApps - app.key else listOf(app.key) + pinnedApps
@@ -482,6 +507,8 @@ fun HomePage(
     onHide: (AppInfo) -> Unit,
     mode: Int,
     onMode: (Int) -> Unit,
+    popupMode: Boolean,
+    onTogglePopup: () -> Unit,
     pinned: List<String>,
     onTogglePin: (AppInfo) -> Unit,
     pal: Palette,
@@ -705,6 +732,11 @@ fun HomePage(
     }
 
     fun move(delta: Int) {
+        if (PopupCtl.active) {
+            // đang có cửa sổ nổi: vành tròn cuộn nội dung của nó
+            PopupCtl.scroll(delta, ctx.resources.displayMetrics.density)
+            return
+        }
         if (maxIndex < 0) return
         setSel((selected + delta).coerceIn(0, maxIndex))
     }
@@ -768,7 +800,8 @@ fun HomePage(
     }
 
     fun launchShown(app: AppInfo, r: Rect) {
-        launcher(app, r)
+        // chế độ iPod: app mở từ bảng Apps thành cửa sổ nổi vừa khung; All Apps vẫn toàn màn hình
+        if (popupMode && mode == 0) launchAppWindowed(ctx, app, frameRect) else launcher(app, r)
         if (searching) onSearching(false)
     }
 
@@ -891,6 +924,14 @@ fun HomePage(
     // Nhấn giữ nút ngoài vành: "Tắt thông báo đang trỏ" => tắt tất cả (trừ đã ghim)
     fun handleButtonLong(i: Int): Boolean {
         val a = buttons.getOrNull(i) ?: return false
+        if (a.type == "swap") {
+            onTogglePopup() // bật / tắt chế độ iPod (cửa sổ nổi)
+            return true
+        }
+        if (a.type == "search" && PopupCtl.hasPopup) {
+            PopupCtl.close() // đóng cửa sổ nổi đang hiện
+            return true
+        }
         if (a.type == "dismiss1") {
             dismissEverything()
             return true
@@ -912,6 +953,14 @@ fun HomePage(
             is DApp -> save(lay.mergeIntoFolder(h.app.key, dragged.app.key, "Thư mục"))
             is DFolder -> save(lay.addToFolder(h.id, dragged.app.key))
             else -> {}
+        }
+    }
+
+    // Theo dõi cửa sổ nổi (chỉ chạy khi đang có)
+    LaunchedEffect(PopupCtl.pkg) {
+        while (PopupCtl.pkg != null) {
+            PopupCtl.poll()
+            delay(800)
         }
     }
 
@@ -1056,7 +1105,7 @@ fun HomePage(
                 .onGloballyPositioned { frameRect = it.boundsInWindow() },
             header = {
                 ScreenHeader(
-                    title = if (mode == 1) "All Apps" else "Apps",
+                    title = if (mode == 1) "All Apps" else if (popupMode) "iPod" else "Apps",
                     pal = pal,
                     onLongPress = onSettings,
                     onTap = { scrollTop() },

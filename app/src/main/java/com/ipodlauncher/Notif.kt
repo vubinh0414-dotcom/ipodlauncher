@@ -1,6 +1,7 @@
 package com.ipodlauncher
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.app.ActivityOptions
 import android.app.Notification
 import android.app.RemoteInput
@@ -354,8 +355,64 @@ class NotifService : NotificationListenerService() {
 }
 
 class LauncherAccessibility : AccessibilityService() {
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var scroller: PopupScroller? = null
+    private var closePkg = ""
+    private var closeTries = 0
+    private var closeTapped = false
+
     override fun onServiceConnected() {
         instance = this
+        scroller = PopupScroller(this, handler)
+    }
+
+    /** Vị trí cửa sổ của app [pkg] (null = không còn). */
+    fun popupBounds(pkg: String): android.graphics.Rect? {
+        val w = findPopupWindow(this, pkg) ?: return null
+        val r = android.graphics.Rect()
+        w.getBoundsInScreen(r)
+        return r
+    }
+
+    fun scrollPopup(b: android.graphics.Rect, dy: Float) {
+        scroller?.add(dy, b)
+    }
+
+    /** Đóng cửa sổ nổi: chạm vào thanh quai ở mép trên để cửa sổ nhận focus, rồi bấm Back cho tới khi cửa sổ biến mất. */
+    fun closePopup(pkg: String) {
+        closePkg = pkg
+        closeTries = 0
+        closeTapped = false
+        handler.removeCallbacks(closeStep)
+        handler.post(closeStep)
+    }
+
+    private val closeStep = object : Runnable {
+        override fun run() {
+            val w = findPopupWindow(this@LauncherAccessibility, closePkg) ?: return
+            if (closeTries >= 7) return
+            if (!w.isActive && !closeTapped) {
+                closeTapped = true
+                val r = android.graphics.Rect()
+                w.getBoundsInScreen(r)
+                val p = android.graphics.Path()
+                p.moveTo(r.exactCenterX(), r.top + 6f * resources.displayMetrics.density)
+                try {
+                    dispatchGesture(
+                        GestureDescription.Builder()
+                            .addStroke(GestureDescription.StrokeDescription(p, 0L, 40L))
+                            .build(),
+                        null, null
+                    )
+                } catch (_: Throwable) {
+                }
+                handler.postDelayed(this, 350)
+                return
+            }
+            closeTries++
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            handler.postDelayed(this, 500)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}

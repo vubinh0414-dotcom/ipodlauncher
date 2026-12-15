@@ -35,6 +35,18 @@
             </intent-filter>
         </activity>
 
+        <!-- Nhận shortcut ghim (Chrome "Thêm vào màn hình chính", app trong Thư mục bảo mật...) -->
+        <activity
+            android:name=".PinShortcutActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".NotifService"
             android:exported="true"

@@ -26,14 +26,92 @@ data class AppInfo(
     val component: ComponentName,
     val icon: ImageBitmap,
     val user: UserHandle,
-    val uid: Long
+    val uid: Long,
+    /** Khác null = đây là shortcut ghim (trang web Chrome, shortcut trong Thư mục bảo mật...), không phải app. */
+    val shortcutId: String? = null
 ) {
     /** Khoá duy nhất: app profile chính giữ nguyên dạng cũ, app work profile thêm "@serial". */
     val key: String =
-        if (uid == 0L) component.flattenToString() else component.flattenToString() + "@" + uid
+        if (shortcutId != null) shortcutKey(component.packageName, shortcutId, uid)
+        else if (uid == 0L) component.flattenToString() else component.flattenToString() + "@" + uid
 
     /** Khoá thông báo: phân biệt cùng 1 package ở profile chính / work / thư mục bảo mật. */
-    val nkey: String = component.packageName + "|" + uid
+    val nkey: String = if (shortcutId != null) key else component.packageName + "|" + uid
+}
+
+fun shortcutKey(pkg: String, id: String, uid: Long): String =
+    "s:" + pkg + "/" + id + (if (uid == 0L) "" else "@" + uid)
+
+data class SavedShortcut(val pkg: String, val id: String, val uid: Long, val label: String)
+
+/** Shortcut đã ghim vào launcher (lưu trong SharedPreferences). */
+object ShortcutStore {
+    private fun sp(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+
+    fun load(ctx: Context): List<SavedShortcut> {
+        val out = ArrayList<SavedShortcut>()
+        try {
+            val a = org.json.JSONArray(sp(ctx).getString("pinned_shortcuts", "[]") ?: "[]")
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                out.add(SavedShortcut(o.getString("pkg"), o.getString("id"), o.optLong("uid", 0L), o.optString("label")))
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    private fun save(ctx: Context, l: List<SavedShortcut>) {
+        val a = org.json.JSONArray()
+        for (s in l) {
+            a.put(
+                org.json.JSONObject().put("pkg", s.pkg).put("id", s.id).put("uid", s.uid).put("label", s.label)
+            )
+        }
+        sp(ctx).edit().putString("pinned_shortcuts", a.toString()).apply()
+    }
+
+    /** Thêm shortcut mới và đánh dấu để tự thêm vào danh sách Apps (Home). */
+    fun add(ctx: Context, s: SavedShortcut) {
+        val l = load(ctx).filter { !(it.pkg == s.pkg && it.id == s.id && it.uid == s.uid) } + s
+        save(ctx, l)
+        val k = shortcutKey(s.pkg, s.id, s.uid)
+        val p = pendingHome(ctx)
+        if (!p.contains(k)) {
+            sp(ctx).edit().putString("pending_home", (p + k).joinToString("\n")).apply()
+        }
+    }
+
+    fun remove(ctx: Context, key: String) {
+        val all = load(ctx)
+        val gone = all.firstOrNull { shortcutKey(it.pkg, it.id, it.uid) == key }
+        val keep = all.filter { shortcutKey(it.pkg, it.id, it.uid) != key }
+        save(ctx, keep)
+        if (gone != null) {
+            // bỏ ghim phía hệ thống (chỉ giữ lại các shortcut khác cùng app / cùng profile)
+            try {
+                val la = ctx.getSystemService(LauncherApps::class.java)
+                val u = la?.profiles?.firstOrNull { uidOf(ctx, it) == gone.uid }
+                if (la != null && u != null) {
+                    la.pinShortcuts(
+                        gone.pkg,
+                        keep.filter { it.pkg == gone.pkg && it.uid == gone.uid }.map { it.id },
+                        u
+                    )
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun pendingHome(ctx: Context): List<String> =
+        (sp(ctx).getString("pending_home", "") ?: "").split("\n").filter { it.isNotBlank() }
+
+    fun clearPending(ctx: Context, keys: Collection<String>) {
+        val rest = pendingHome(ctx).filter { !keys.contains(it) }
+        sp(ctx).edit().putString("pending_home", rest.joinToString("\n")).apply()
+    }
 }
 
 fun uidOf(ctx: Context, u: UserHandle): Long {
@@ -70,6 +148,38 @@ fun loadApps(ctx: Context): List<AppInfo> {
                     uid = uid
                 )
             )
+        }
+    }
+    // shortcut ghim (Chrome, Thư mục bảo mật...)
+    val saved = ShortcutStore.load(ctx)
+    if (saved.isNotEmpty()) {
+        val byUid = HashMap<Long, UserHandle>()
+        for (u in la.profiles) byUid[uidOf(ctx, u)] = u
+        for (s in saved) {
+            val u = byUid[s.uid] ?: continue
+            try {
+                val q = LauncherApps.ShortcutQuery()
+                    .setPackage(s.pkg)
+                    .setShortcutIds(listOf(s.id))
+                    .setQueryFlags(
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                            LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+                    )
+                val si = la.getShortcuts(q, u)?.firstOrNull() ?: continue
+                val dr = la.getShortcutBadgedIconDrawable(si, 0) ?: la.getShortcutIconDrawable(si, 0) ?: continue
+                out.add(
+                    AppInfo(
+                        label = (si.shortLabel ?: s.label).toString(),
+                        component = ComponentName(s.pkg, "shortcut"),
+                        icon = dr.toBitmap(96, 96).asImageBitmap(),
+                        user = u,
+                        uid = s.uid,
+                        shortcutId = s.id
+                    )
+                )
+            } catch (_: Exception) {
+            }
         }
     }
     return out.sortedBy { it.label.lowercase() }
@@ -126,6 +236,19 @@ fun launchApp(ctx: Context, view: View, app: AppInfo, r: Rect, noAnim: Boolean =
         )
     } catch (e: Exception) {
         null
+    }
+    if (app.shortcutId != null) {
+        try {
+            la?.startShortcut(
+                app.component.packageName,
+                app.shortcutId,
+                android.graphics.Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt()),
+                opts?.toBundle(),
+                app.user
+            )
+        } catch (_: Exception) {
+        }
+        return
     }
     try {
         if (la == null) throw IllegalStateException()
@@ -322,6 +445,13 @@ class Prefs(ctx: Context) {
         sp.edit().putString("pinned_apps", l.joinToString("\n")).apply()
     }
 
+    /** Chế độ iPod: app mở từ bảng Apps thành cửa sổ nổi vừa khung Apps (All Apps vẫn toàn màn hình). */
+    fun popupMode(): Boolean = sp.getBoolean("popup_mode", false)
+
+    fun savePopupMode(b: Boolean) {
+        sp.edit().putBoolean("popup_mode", b).apply()
+    }
+
     fun hidden(): Set<String> =
         (sp.getString("hidden", "") ?: "").split("\n").filter { it.isNotBlank() }.toSet()
 
@@ -467,9 +597,14 @@ fun launchAppWindowed(ctx: Context, app: AppInfo, r: Rect) {
         bundle.putInt("android.activity.windowingMode", 5) // WINDOWING_MODE_FREEFORM
     } catch (_: Exception) {
     }
+    PopupCtl.onLaunched(app.component.packageName)
     try {
         val la = ctx.getSystemService(LauncherApps::class.java) ?: throw IllegalStateException()
-        la.startMainActivity(app.component, app.user, null, bundle)
+        if (app.shortcutId != null) {
+            la.startShortcut(app.component.packageName, app.shortcutId, null, bundle, app.user)
+        } else {
+            la.startMainActivity(app.component, app.user, null, bundle)
+        }
     } catch (e: Exception) {
         try {
             val i = Intent(Intent.ACTION_MAIN)

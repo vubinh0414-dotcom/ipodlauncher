@@ -87,8 +87,9 @@ fun ItemMenu(
         is DFolder -> target.name
         else -> ""
     }
+    val isSc = app?.shortcutId != null
     val shortcuts = remember(app?.key) {
-        if (app != null) loadShortcuts(ctx, app.component.packageName, app.user).take(4)
+        if (app != null && app.shortcutId == null) loadShortcuts(ctx, app.component.packageName, app.user).take(4)
         else emptyList()
     }
     val fieldFocus = remember { FocusRequester() }
@@ -138,7 +139,7 @@ fun ItemMenu(
                 })
             }
             // 3) widget của app (ẩn dưới app, bung ra khi bấm nút tròn)
-            if (wctl != null) {
+            if (wctl != null && !isSc) {
                 items.add(MenuItem("Thêm widget…") {
                     onDismiss()
                     wctl.requestAdd(app)
@@ -186,14 +187,22 @@ fun ItemMenu(
                     stage = "newFolder"
                 })
             }
-            items.add(MenuItem("Thông tin ứng dụng") {
-                openAppInfo(ctx, app.component.packageName)
-                onDismiss()
-            })
-            items.add(MenuItem("Gỡ cài đặt") {
-                uninstallApp(ctx, app.component.packageName)
-                onDismiss()
-            })
+            if (isSc) {
+                items.add(MenuItem("Xoá shortcut") {
+                    ShortcutStore.remove(ctx, app.key)
+                    (ctx as? MainActivity)?.reloadApps()
+                    onDismiss()
+                })
+            } else {
+                items.add(MenuItem("Thông tin ứng dụng") {
+                    openAppInfo(ctx, app.component.packageName)
+                    onDismiss()
+                })
+                items.add(MenuItem("Gỡ cài đặt") {
+                    uninstallApp(ctx, app.component.packageName)
+                    onDismiss()
+                })
+            }
             if (kind == 1) {
                 items.add(MenuItem("Ẩn khỏi All Apps") {
                     onHide(app)

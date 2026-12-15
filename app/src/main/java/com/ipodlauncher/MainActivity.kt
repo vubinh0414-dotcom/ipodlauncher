@@ -144,6 +144,11 @@ class MainActivity : ComponentActivity() {
         refresh++
     }
 
+    /** Nạp lại danh sách app (sau khi thêm / xoá shortcut). */
+    fun reloadApps() {
+        refresh++
+    }
+
     // ---- thêm widget: cấp id -> bind (xin quyền nếu cần) -> cấu hình (nếu có) -> xong ----
     fun startAddWidget(info: AppWidgetProviderInfo) {
         val id = widgetHost.allocateAppWidgetId()
