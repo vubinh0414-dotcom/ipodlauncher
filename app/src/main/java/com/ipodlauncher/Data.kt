@@ -1,6 +1,7 @@
 package com.ipodlauncher
 
 import android.app.ActivityOptions
+import android.os.Bundle
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -443,5 +444,40 @@ fun openSystemSettings(ctx: Context) {
     try {
         ctx.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (_: Exception) {
+    }
+}
+
+
+/**
+ * Mở app thành cửa sổ nổi (freeform / pop-up) đúng vị trí và kích thước [r] (toạ độ màn hình, px).
+ * Thử 2 cách cùng lúc: toạ độ cửa sổ (setLaunchBounds) + chế độ cửa sổ freeform (windowingMode = 5).
+ * Máy / ROM nào không cho thì app sẽ mở toàn màn hình như bình thường.
+ */
+fun launchAppWindowed(ctx: Context, app: AppInfo, r: Rect) {
+    Stats.hit(app.key)
+    val bounds = android.graphics.Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
+    val bundle: Bundle = try {
+        val o = ActivityOptions.makeBasic()
+        o.setLaunchBounds(bounds)
+        o.toBundle() ?: Bundle()
+    } catch (e: Exception) {
+        Bundle()
+    }
+    try {
+        bundle.putInt("android.activity.windowingMode", 5) // WINDOWING_MODE_FREEFORM
+    } catch (_: Exception) {
+    }
+    try {
+        val la = ctx.getSystemService(LauncherApps::class.java) ?: throw IllegalStateException()
+        la.startMainActivity(app.component, app.user, null, bundle)
+    } catch (e: Exception) {
+        try {
+            val i = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setComponent(app.component)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            ctx.startActivity(i, bundle)
+        } catch (_: Exception) {
+        }
     }
 }

@@ -70,7 +70,8 @@ fun ItemMenu(
     onHide: (AppInfo) -> Unit,
     onDismiss: () -> Unit,
     pinned: Boolean = false,
-    onPin: (AppInfo) -> Unit = {}
+    onPin: (AppInfo) -> Unit = {},
+    onWindow: (AppInfo) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val pal = LocalPalette.current
@@ -124,6 +125,11 @@ fun ItemMenu(
                     onDismiss()
                 })
             }
+            // mở app thành cửa sổ nổi vừa khung Apps
+            items.add(MenuItem("Mở dạng cửa sổ") {
+                onWindow(app)
+                onDismiss()
+            })
             // 2) ghim lên đầu danh sách Apps
             if (folderId == null) {
                 items.add(MenuItem(if (pinned) "Bỏ ghim" else "Ghim lên đầu") {

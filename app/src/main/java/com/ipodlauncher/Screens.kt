@@ -1039,6 +1039,7 @@ fun HomePage(
     val hdrTrailing: (@Composable () -> Unit)? =
         if (mode == 1) (if (selectMode) createFolderBtn else allTrail) else if (fullscreen) statusTrail else null
 
+    var frameRect by remember { mutableStateOf(Rect.Zero) } // toàn khung Apps (cả thanh tiêu đề)
     var boxTop by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize().onGloballyPositioned { boxTop = it.positionInWindow().y }) {
     Column(
@@ -1051,7 +1052,8 @@ fun HomePage(
             pal = pal,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .onGloballyPositioned { frameRect = it.boundsInWindow() },
             header = {
                 ScreenHeader(
                     title = if (mode == 1) "All Apps" else "Apps",
@@ -1200,7 +1202,8 @@ fun HomePage(
                     onLayout(layout.addApp(app.key))
                 }
                 onTogglePin(app)
-            }
+            },
+            onWindow = { app -> launchAppWindowed(ctx, app, frameRect) }
         )
     }
 
