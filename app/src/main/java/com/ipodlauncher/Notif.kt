@@ -404,6 +404,27 @@ class LauncherAccessibility : AccessibilityService() {
         return r
     }
 
+    /** Kéo cửa sổ nổi (nắm thanh quai ở mép trên) từ vị trí [b] về vị trí [t]. */
+    fun movePopup(b: android.graphics.Rect, t: android.graphics.Rect) {
+        val dm = resources.displayMetrics
+        val sx = b.exactCenterX()
+        val sy = b.top + 8f * dm.density
+        val ex = (sx + (t.left - b.left)).coerceIn(10f, dm.widthPixels - 10f)
+        val ey = (sy + (t.top - b.top)).coerceIn(10f, dm.heightPixels - 10f)
+        val p = android.graphics.Path()
+        p.moveTo(sx, sy)
+        p.lineTo(ex, ey)
+        try {
+            dispatchGesture(
+                GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(p, 0L, 450L))
+                    .build(),
+                null, null
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
     fun scrollPopup(b: android.graphics.Rect, dy: Float) {
         scroller?.add(dy, b)
     }

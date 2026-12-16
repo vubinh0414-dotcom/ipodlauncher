@@ -65,15 +65,14 @@ object PopupCtl {
         if (b != null) {
             bounds = b
             seen = true
-            // Cửa sổ hiện sai chỗ / sai cỡ (app tự mở lại activity, hệ thống nhớ vị trí cũ...): mở lại 1 lần với đúng toạ độ
+            // Cửa sổ hiện sai chỗ (hệ thống dùng lại task cũ với vị trí cũ): kéo thanh quai ở mép trên về đúng khung, 1 lần.
+            // Không mở lại app vì sẽ sinh ra cửa sổ thứ 2.
             val t = target
             if (!corrected && t != null) {
                 val tol = 90
-                if (Math.abs(b.left - t.left) > tol || Math.abs(b.top - t.top) > tol ||
-                    Math.abs(b.right - t.right) > tol || Math.abs(b.bottom - t.bottom) > tol
-                ) {
+                if (Math.abs(b.left - t.left) > tol || Math.abs(b.top - t.top) > tol) {
                     corrected = true
-                    relaunch?.invoke()
+                    acc.movePopup(b, t)
                 }
             }
         } else if (seen || SystemClock.uptimeMillis() - launchedAt > 6000L) {

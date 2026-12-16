@@ -10,7 +10,9 @@ import android.service.notification.StatusBarNotification
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.toBitmap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -253,5 +255,25 @@ object HistoryStore {
             }
             bump()
         }
+    }
+}
+
+/** Icon + tên của gói không có activity launcher (Samsung capture, dịch vụ hệ thống...): lấy thẳng từ PackageManager. */
+object PkgIcons {
+    private val cache = HashMap<String, Pair<String?, androidx.compose.ui.graphics.ImageBitmap?>>()
+
+    fun get(ctx: Context, pkg: String): Pair<String?, androidx.compose.ui.graphics.ImageBitmap?> {
+        cache[pkg]?.let { return it }
+        var label: String? = null
+        var icon: androidx.compose.ui.graphics.ImageBitmap? = null
+        try {
+            val pm = ctx.packageManager
+            label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            icon = pm.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap()
+        } catch (_: Throwable) {
+        }
+        val r = Pair(label, icon)
+        cache[pkg] = r
+        return r
     }
 }

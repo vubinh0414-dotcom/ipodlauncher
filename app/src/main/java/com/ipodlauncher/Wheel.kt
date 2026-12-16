@@ -395,6 +395,28 @@ fun ClickWheel(
                     )
                     return
                 }
+                if (t == "@prev" || t == "@next") {
+                    // ⏮ / ⏭ như iPod thật: 2 tam giác đặc + 1 thanh dọc
+                    val cx = c.x + qx * big
+                    val cy = c.y + qy * big
+                    val dir = if (t == "@prev") -1f else 1f
+                    val tw = 6.5.dp.toPx()
+                    val th = 6.dp.toPx()
+                    fun mx(x: Float) = cx + dir * x
+                    val x0 = -8.5.dp.toPx()
+                    for (k in 0..1) {
+                        val b0 = x0 + k * (tw - 0.5.dp.toPx())
+                        val path = androidx.compose.ui.graphics.Path()
+                        path.moveTo(mx(b0), cy - th)
+                        path.lineTo(mx(b0 + tw), cy)
+                        path.lineTo(mx(b0), cy + th)
+                        path.close()
+                        drawPath(path, labelColor)
+                    }
+                    val barX = mx(x0 + 2 * (tw - 0.5.dp.toPx()) + 1.2.dp.toPx())
+                    drawLine(labelColor, Offset(barX, cy - th), Offset(barX, cy + th), 2.dp.toPx(), StrokeCap.Round)
+                    return
+                }
                 if (t == "@history") {
                     // chuông: mở Notification history
                     val cx = c.x + qx * big

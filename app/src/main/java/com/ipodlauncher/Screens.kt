@@ -1295,7 +1295,10 @@ fun HomePage(
             labelColor = pal.label,
             shadow = pal.shadow,
             labels = buttons.mapIndexed { i, b ->
-                if ((i == 1 || i == 2) && b.type == "page") (if (i == 1) "◀◀" else "▶▶")
+                // "Notifications" ở nút trái + "All Apps" ở nút phải (đúng vị trí so với bảng Apps) => mũi tên như iPod thật
+                if (i == 1 && b.type == "history") "@prev"
+                else if (i == 2 && (b.type == "swap" || (b.type == "page" && b.arg == "2"))) "@next"
+                else if ((i == 1 || i == 2) && b.type == "page") (if (i == 1) "◀◀" else "▶▶")
                 else if (b.type == "dismiss1" || b.type == "dismissall") "@dismissall"
                 else b.label
             },
@@ -2179,6 +2182,9 @@ private fun HistRow(
         }
     }
     val app = d.app
+    // app không có trong danh sách launcher (vd ảnh chụp màn hình): lấy icon + tên từ PackageManager
+    val fb = remember(d.e.pkg) { if (d.app == null) PkgIcons.get(ctx, d.e.pkg) else null }
+    val fbIcon = fb?.second
     Column(rowMod) {
         Column(
             Modifier
@@ -2203,6 +2209,14 @@ private fun HistRow(
                                 .size(26.dp)
                                 .clip(CircleShape)
                         )
+                    } else if (fbIcon != null) {
+                        Image(
+                            bitmap = fbIcon,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                        )
                     } else {
                         Box(
                             Modifier
@@ -2213,7 +2227,7 @@ private fun HistRow(
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        app?.label ?: d.e.pkg,
+                        app?.label ?: fb?.first ?: d.e.pkg,
                         color = fg,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
