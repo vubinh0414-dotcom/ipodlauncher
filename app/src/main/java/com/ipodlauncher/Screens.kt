@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -103,8 +104,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.drawscope.rotate as rotateDraw
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -644,6 +643,8 @@ fun HomePage(
     // ----- Chuyển tab (Notifications - Apps - All Apps): hiệu ứng lướt trang như màn hình iPhone + vuốt ngón tay -----
     val tabOrder = intArrayOf(2, 0, 1)
     val ss = remember { SlideCtl(mode) }
+    val lastPage = remember { arrayOfNulls<PageSnap>(1) } // trang đang hiển thị ở lần dựng trước = "trang cũ" khi đổi tab
+    val slideEndTick = remember { mutableIntStateOf(0) }
     fun titleOf(m: Int): String =
         if (m == 1) "All Apps" else if (m == 2) "Notifications" else if (popupMode) "iPod" else "Apps"
     if (ss.lastMode != mode) {
@@ -655,6 +656,7 @@ fun HomePage(
             ss.prevTitle = ""
             ss.parity = 1 - ss.parity
             ss.lastMode = mode
+            ss.active = false
         } else {
             val dd = tabOrder.indexOf(mode) - tabOrder.indexOf(ss.lastMode)
             ss.dir = if (dd > 0) 1 else -1
@@ -662,6 +664,14 @@ fun HomePage(
             ss.parity = 1 - ss.parity // lớp ghi hình trang cũ bị đóng băng, trang mới ghi vào lớp kia
             ss.lastMode = mode
             ss.start = System.nanoTime()
+            // chụp lại trang cũ (dữ liệu + vị trí cuộn) để dựng nó thật trượt đi, trang mới trượt vào
+            ss.oldPage = lastPage[0]
+            Snapshot.withoutReadObservation {
+                ss.oldIndex = state.firstVisibleItemIndex
+                ss.oldOffset = state.firstVisibleItemScrollOffset
+            }
+            ss.seq++
+            ss.active = ss.oldPage != null
         }
     }
     val slideManual = remember { mutableFloatStateOf(0f) } // tiến độ khi kéo bằng ngón tay (0..1)
@@ -675,6 +685,10 @@ fun HomePage(
                 slideFrame.longValue = t
                 if (t - st >= SLIDE_NS) break
             }
+        }
+        if (!ss.manual && ss.active) {
+            ss.active = false
+            slideEndTick.intValue++
         }
     }
     val slideP: () -> Float = {
@@ -692,8 +706,6 @@ fun HomePage(
         val nx = (cur + d).coerceIn(0, 2)
         if (nx != cur) onMode(tabOrder[nx])
     }
-    val layerA = rememberGraphicsLayer()
-    val layerB = rememberGraphicsLayer()
 
     val searchEntries: List<ListEntry> = remember(searchApps, query, searching) {
         if (!searching) emptyList()
@@ -1265,6 +1277,9 @@ fun HomePage(
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        val endTick = slideEndTick.intValue // đọc để dựng lại khi hiệu ứng kết thúc
+        val sliding = ss.active && ss.dir != 0 && endTick >= 0
+        lastPage[0] = PageSnap(display, selectedKey, footerSelected, expanded, footer, selectMode && mode == 1, checked)
         ScreenFrame(
             pal = pal,
             modifier = Modifier
@@ -1306,6 +1321,8 @@ fun HomePage(
                                         if (complete) {
                                             ss.start = 0L
                                             ss.manual = false
+                                            ss.active = false
+                                            slideEndTick.intValue++
                                         } else {
                                             ss.suppress = true
                                             onModeNow(om)
@@ -1389,23 +1406,49 @@ fun HomePage(
                 )
             }
         ) {
+            Box(Modifier.fillMaxSize().clipToBounds()) {
+            val oldPg = ss.oldPage
+            if (sliding && oldPg != null) {
+                key(ss.seq) {
+                    // trang cũ: bản dựng thật, không tương tác, trượt ra khỏi khung
+                    val oldState = rememberLazyListState(ss.oldIndex, ss.oldOffset)
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { translationX = -ss.dir * slideP() * size.width }
+                    ) {
+                        AppList(
+                            display = oldPg.display,
+                            selectedKey = oldPg.selectedKey,
+                            footerSelected = oldPg.footerSelected,
+                            state = oldState,
+                            pal = pal,
+                            notifs = notifs,
+                            expanded = oldPg.expanded,
+                            footer = oldPg.footer,
+                            widgets = widgetMap,
+                            pinnedKeys = pinned.toSet(),
+                            drag = null,
+                            hl = null,
+                            reply = null,
+                            selectMode = oldPg.selectMode,
+                            checked = oldPg.checked,
+                            onTap = { _, _ -> },
+                            onBadge = { },
+                            onLong = { },
+                            onNotifClick = { },
+                            onNotifDismiss = { }
+                        )
+                    }
+                }
+            }
             Box(
                 Modifier
                     .fillMaxSize()
-                    .clipToBounds()
-                    .drawWithContent {
-                        val rec = if (ss.parity == 0) layerA else layerB
-                        val frozen = if (ss.parity == 0) layerB else layerA
-                        rec.record(this, layoutDirection, IntSize(size.width.roundToInt(), size.height.roundToInt())) {
-                            this@drawWithContent.drawContent()
-                        }
-                        val p = slideP()
-                        if (ss.dir != 0 && p < 1f) {
-                            translate(left = -ss.dir * p * size.width) { drawLayer(frozen) }
-                            translate(left = ss.dir * (1f - p) * size.width) { drawLayer(rec) }
-                        } else {
-                            translate(left = edgePx.floatValue) { drawLayer(rec) }
-                        }
+                    .graphicsLayer {
+                        val pp = slideP()
+                        translationX =
+                            if (sliding && pp < 1f) ss.dir * (1f - pp) * size.width else edgePx.floatValue
                     }
             ) {
             AppList(
@@ -1475,6 +1518,7 @@ fun HomePage(
                     NotifStore.remove(n)
                 }
             )
+            }
             }
         }
         Spacer(Modifier.height(30.dp))
@@ -1577,7 +1621,24 @@ private class SlideCtl(initialMode: Int) {
     var manual = false
     /** Lần đổi trang kế tiếp là quay về trang cũ sau khi huỷ kéo: không chạy hiệu ứng. */
     var suppress = false
+    /** Đang dựng song song trang cũ + trang mới để lướt. */
+    var active = false
+    var seq = 0
+    var oldPage: PageSnap? = null
+    var oldIndex = 0
+    var oldOffset = 0
 }
+
+/** Ảnh chụp dữ liệu của 1 trang (để dựng lại trang cũ trong lúc lướt). */
+private class PageSnap(
+    val display: List<DItem>,
+    val selectedKey: String?,
+    val footerSelected: Boolean,
+    val expanded: Set<String>,
+    val footer: String?,
+    val selectMode: Boolean,
+    val checked: Set<String>
+)
 
 /** 2 chấm báo đang ở Apps (trái) hay All Apps (phải): chấm sáng lớn hơn chấm mờ một chút. */
 @Composable
