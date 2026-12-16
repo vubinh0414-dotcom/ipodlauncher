@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -392,6 +393,25 @@ fun ClickWheel(
                         strokeWidth = sw,
                         cap = StrokeCap.Round
                     )
+                    return
+                }
+                if (t == "@history") {
+                    // chuông: mở Notification history
+                    val cx = c.x + qx * big
+                    val cy = c.y + qy * big
+                    val sw = 2.dp.toPx()
+                    val r = 6.dp.toPx()
+                    val topY = cy - 8.dp.toPx()
+                    val baseY = cy + 5.dp.toPx()
+                    drawArc(
+                        color = labelColor, startAngle = 180f, sweepAngle = 180f, useCenter = false,
+                        topLeft = Offset(cx - r, topY), size = Size(2 * r, 2 * r),
+                        style = Stroke(width = sw, cap = StrokeCap.Round)
+                    )
+                    drawLine(labelColor, Offset(cx - r, topY + r), Offset(cx - r - 1.5.dp.toPx(), baseY), sw, StrokeCap.Round)
+                    drawLine(labelColor, Offset(cx + r, topY + r), Offset(cx + r + 1.5.dp.toPx(), baseY), sw, StrokeCap.Round)
+                    drawLine(labelColor, Offset(cx - r - 3.dp.toPx(), baseY), Offset(cx + r + 3.dp.toPx(), baseY), sw, StrokeCap.Round)
+                    drawCircle(labelColor, radius = 1.8.dp.toPx(), center = Offset(cx, baseY + 4.dp.toPx()))
                     return
                 }
                 if (t == "@swap") {

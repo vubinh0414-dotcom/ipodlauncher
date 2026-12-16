@@ -127,7 +127,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -167,6 +169,9 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
     val dark = if (ts.auto) sysDark else ts.forceDark
     val baseInt = if (dark) ts.darkBase else ts.lightBase
     var buttons by remember { mutableStateOf(List(4) { prefs.button(it) }) }
+    var longBtns by remember { mutableStateOf(List(4) { prefs.longButton(it) }) }
+    var popupBtns by remember { mutableStateOf(List(4) { prefs.popupButton(it) }) }
+    var histDays by remember { mutableIntStateOf(prefs.historyDays()) }
     val pal = remember(baseInt, dark) { makePalette(Color(baseInt), dark) }
     var mode by remember { mutableIntStateOf(0) } // 0 = Apps, 1 = All Apps (trượt ngang trên thanh tiêu đề)
     val wctl = remember { WidgetCtl(env, prefs) }
@@ -293,7 +298,14 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
                 searching = true
             }
             "page" -> mode = if ((a.arg.toIntOrNull() ?: 1) == 2) 1 else 0
-            "swap" -> mode = if (mode == 0) 1 else 0
+            // Apps <-> All Apps; đang ở Notification history thì về All Apps
+            "swap" -> mode = if (mode == 0) 1 else if (mode == 1) 0 else 1
+            // mở Notification history; đang ở đó thì quay về Apps
+            "history" -> mode = if (mode == 2) 0 else 2
+            "popupmode" -> {
+                popupMode = !popupMode
+                prefs.savePopupMode(popupMode)
+            }
             "app" -> {
                 val target = apps.firstOrNull { it.key == a.arg }
                 if (target != null) {
@@ -394,6 +406,8 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
                     },
                     pal = pal,
                     buttons = buttons,
+                    longButtons = longBtns,
+                    popupButtons = popupBtns,
                     fullscreen = fullscreen,
                     searching = searching,
                     onSearching = { searching = it },
@@ -458,6 +472,25 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
                     onSetButton = { i, a ->
                         prefs.setButton(i, a)
                         buttons = buttons.toMutableList().also { l -> l[i] = a }
+                        // nhấn giữ chưa cài riêng thì mặc định phụ thuộc chức năng nhấn thường
+                        longBtns = List(4) { prefs.longButton(it) }
+                        popupBtns = List(4) { prefs.popupButton(it) }
+                    },
+                    longButtons = longBtns,
+                    popupButtons = popupBtns,
+                    onSetLong = { i, a ->
+                        prefs.setLongButton(i, a)
+                        longBtns = List(4) { prefs.longButton(it) }
+                    },
+                    onSetPopup = { i, a ->
+                        prefs.setPopupButton(i, a)
+                        popupBtns = List(4) { prefs.popupButton(it) }
+                    },
+                    histDays = histDays,
+                    onHistDays = { d ->
+                        histDays = d
+                        prefs.saveHistoryDays(d)
+                        HistoryStore.purge(ctx)
                     },
                     onClose = { showSettings = false }
                 )
@@ -513,6 +546,8 @@ fun HomePage(
     onTogglePin: (AppInfo) -> Unit,
     pal: Palette,
     buttons: List<BtnAction>,
+    longButtons: List<BtnAction>,
+    popupButtons: List<BtnAction>,
     fullscreen: Boolean,
     searching: Boolean,
     onSearching: (Boolean) -> Unit,
@@ -567,6 +602,23 @@ fun HomePage(
     val wctl = LocalWidgetCtl.current
     val widgetMap: Map<String, List<WidgetItem>> = wctl?.byApp ?: emptyMap()
 
+    // Notification history (trang bên trái Apps)
+    var histLimit by remember { mutableIntStateOf(300) }
+    var histEntries by remember { mutableStateOf(emptyList<HistEntry>()) }
+    var histTotal by remember { mutableIntStateOf(0) }
+    var delTarget by remember { mutableStateOf<DHist?>(null) }
+    val histVer = HistoryStore.version
+    LaunchedEffect(mode, histVer, histLimit) {
+        if (mode == 2) {
+            val r = withContext(Dispatchers.IO) {
+                Pair(HistoryStore.query(ctx, histLimit), HistoryStore.count(ctx))
+            }
+            histEntries = r.first
+            histTotal = r.second
+        }
+    }
+    val appByNkey = remember(apps) { apps.associateBy { it.nkey } }
+
     val searchEntries: List<ListEntry> = remember(searchApps, query, searching) {
         if (!searching) emptyList()
         else if (query.isBlank()) searchApps.sortedByDescending { Stats.count(it.key) }.take(10).map { AppEntry(it) }
@@ -579,9 +631,17 @@ fun HomePage(
     val entries: List<ListEntry> =
         if (searching) searchEntries
         else if (mode == 1) allEntries
+        else if (mode == 2) emptyList()
         else floatPinned(floatNotified(baseEntries, notifs), pinned)
-    val display = buildDisplay(entries, expanded, notifs, widgetMap)
-    val selectable = display.filter { it is DApp || it is DFolder || it is DNotif }
+    val display: List<DItem> =
+        if (mode == 2 && !searching) {
+            val live = HashMap<String, NotifItem>()
+            for (l in notifs.values) for (n in l) live[n.key] = n
+            buildHistDisplay(histEntries, appByNkey, live)
+        } else {
+            buildDisplay(entries, expanded, notifs, widgetMap)
+        }
+    val selectable = display.filter { it is DApp || it is DFolder || it is DNotif || it is DHist }
 
     // Các điểm dừng của con trỏ: mỗi dòng 1 điểm; thông báo có nút chức năng thì thêm 1 điểm cho mỗi nút (trái -> phải)
     val stops = ArrayList<Stop>()
@@ -592,9 +652,14 @@ fun HomePage(
         if (s is DNotif) {
             for (i in s.n.actions.indices) stops.add(Stop(s, i))
         }
+        if (s is DHist) {
+            for (i in s.actions.indices) stops.add(Stop(s, i))
+        }
     }
     val footer: String? =
-        if (searching && query.isNotBlank()) "Tìm \"" + query + "\" trên Google" else null
+        if (searching && query.isNotBlank()) "Tìm \"" + query + "\" trên Google"
+        else if (mode == 2 && !searching && histTotal > histEntries.size) "Xem thêm lịch sử…"
+        else null
     val maxIndex = stops.size - 1 + (if (footer != null) 1 else 0)
 
     // Con trỏ bám theo dòng (không theo số thứ tự): thêm / bớt dòng phía trên, kéo thả, thông báo mới... không làm nó nhảy
@@ -780,7 +845,7 @@ fun HomePage(
         if (cur != null && cur.offset >= vs && cur.offset + cur.size <= ve) return
         val fully = vis.filter {
             val d = display.getOrNull(it.index)
-            it.offset >= vs && it.offset + it.size <= ve && (d is DApp || d is DFolder || d is DNotif)
+            it.offset >= vs && it.offset + it.size <= ve && (d is DApp || d is DFolder || d is DNotif || d is DHist)
         }
         val above = if (cur != null) cur.offset < vs else curLi < vis.first().index
         val pick = (if (above) fully.firstOrNull() else fully.lastOrNull()) ?: return
@@ -802,7 +867,7 @@ fun HomePage(
 
     fun launchShown(app: AppInfo, r: Rect) {
         // chế độ iPod: app mở từ bảng Apps thành cửa sổ nổi vừa khung; All Apps vẫn toàn màn hình
-        if (popupMode && mode == 0) launchAppWindowed(ctx, app, frameRect) else launcher(app, r)
+        if (popupMode && mode != 1) launchAppWindowed(ctx, app, frameRect) else launcher(app, r)
         if (searching) onSearching(false)
     }
 
@@ -814,9 +879,24 @@ fun HomePage(
         return Rect(listBounds.left, top, listBounds.right, top + info.size)
     }
 
-    fun openNotif(n: NotifItem) {
-        openNotifItem(ctx, n)
+    fun openNotif(n: NotifItem, app: AppInfo? = null) {
+        if (popupMode && mode != 1) {
+            // chế độ iPod: thông báo cũng mở thành cửa sổ nổi
+            val a = app ?: (display.firstOrNull { it is DNotif && it.n.key == n.key } as? DNotif)?.app
+            openNotifWindowed(ctx, n, a, frameRect)
+        } else {
+            openNotifItem(ctx, n)
+        }
         if (searching) onSearching(false)
+    }
+
+    fun runHistAction(item: DHist, sub: Int) {
+        val a = item.actions.getOrNull(sub) ?: return
+        if (a.remote != null) reply.toggle(item.key, sub) else sendPending(ctx, a.pi)
+    }
+
+    fun openHist(item: DHist) {
+        openNotif(item.asNotif(), item.app)
     }
 
     fun runNotifAction(item: DNotif, sub: Int) {
@@ -824,12 +904,16 @@ fun HomePage(
         if (a.remote != null) reply.toggle(item.key, sub) else sendPending(ctx, a.pi)
     }
 
+    fun footerAction() {
+        if (mode == 2 && !searching) histLimit += 300 else doGoogle()
+    }
+
     // Nhấn 1 lần nút giữa: app / thư mục => mở / đóng thông báo + widget (app không có cả hai => mở app);
     // thông báo => mở thông báo; đang ở nút chức năng của thông báo => bấm nút đó.
     fun centerTap() {
         val st = stops.getOrNull(selected)
         if (st == null) {
-            if (footer != null) doGoogle()
+            if (footer != null) footerAction()
             return
         }
         when (val item = st.item) {
@@ -839,7 +923,8 @@ fun HomePage(
                 val hasW = !widgetMap[item.app.nkey].isNullOrEmpty()
                 if (!l.isNullOrEmpty() || hasW) toggle(item.expandKey) else launchShown(item.app, selectedRect())
             }
-            is DNotif -> if (st.sub >= 0) runNotifAction(item, st.sub) else openNotif(item.n)
+            is DNotif -> if (st.sub >= 0) runNotifAction(item, st.sub) else openNotif(item.n, item.app)
+            is DHist -> if (st.sub >= 0) runHistAction(item, st.sub) else openHist(item)
             is DWidget -> {}
         }
     }
@@ -848,13 +933,14 @@ fun HomePage(
     fun centerLong() {
         val st = stops.getOrNull(selected)
         if (st == null) {
-            if (footer != null) doGoogle()
+            if (footer != null) footerAction()
             return
         }
         when (val item = st.item) {
             is DApp -> launchShown(item.app, selectedRect())
             is DNotif -> NotifStore.togglePin(item.n.key)
             is DFolder -> {}
+            is DHist -> {}
             is DWidget -> {}
         }
     }
@@ -871,6 +957,7 @@ fun HomePage(
 
     // Menu "check it all": mở / đóng mọi dòng có badge thông báo. Khi mở thì tự lên đầu để xem luôn.
     fun checkAll() {
+        if (mode == 2) return // lịch sử: không có mục để mở rộng
         val keys = HashSet<String>()
         for (e in entries) {
             when (e) {
@@ -900,48 +987,54 @@ fun HomePage(
 
     // Tắt thông báo đang trỏ (như bấm ✕); không có hiệu lực với thông báo đã ghim
     fun dismissCurrent() {
+        if (mode == 2 && !searching) {
+            // lịch sử: xoá thông báo đang trỏ sau khi xác nhận
+            val h = curStop?.item as? DHist ?: return
+            delTarget = h
+            return
+        }
         val item = curStop?.item as? DNotif ?: return
         NotifStore.dismiss(item.n)
     }
 
     // Tắt toàn bộ thông báo (trừ thông báo đã ghim)
     fun dismissEverything() {
+        if (mode == 2 && !searching) return // bảng lịch sử: vô hiệu hoá hoàn toàn "tắt tất cả"
         NotifStore.dismissAll()
         scrollTop()
     }
 
-    fun handleButton(i: Int) {
-        val a = buttons.getOrNull(i) ?: return
+    // Chạy 1 chức năng gán cho nút (dùng chung cho nhấn / nhấn giữ / nhấn giữ khi có popup)
+    fun execAction(a: BtnAction) {
         when (a.type) {
             "pgup" -> movePage(-1)
             "pgdn" -> movePage(1)
             "checkall" -> checkAll()
             "dismiss1" -> dismissCurrent()
             "dismissall" -> dismissEverything()
+            "scrolltop" -> scrollTop()
+            "popupclose" -> if (PopupCtl.hasPopup) PopupCtl.close()
+            "popupfull" -> if (PopupCtl.hasPopup) PopupCtl.fullscreen(ctx)
+            "popuptop" -> if (PopupCtl.active) PopupCtl.scrollToTop()
+            "none", "inherit" -> {}
             else -> onAction(a)
         }
     }
 
-    // Nhấn giữ nút ngoài vành: "Tắt thông báo đang trỏ" => tắt tất cả (trừ đã ghim)
+    fun handleButton(i: Int) {
+        val a = buttons.getOrNull(i) ?: return
+        execAction(a)
+    }
+
+    // Nhấn giữ: chức năng "nhấn giữ khi có popup" nếu đang có cửa sổ popup (và đã cài), không thì "nhấn giữ" thường.
+    // Không có chức năng nhấn giữ thì trả false để nút chạy như nhấn thường.
     fun handleButtonLong(i: Int): Boolean {
-        val a = buttons.getOrNull(i) ?: return false
-        if (a.type == "swap") {
-            onTogglePopup() // bật / tắt chế độ iPod (cửa sổ nổi)
-            return true
-        }
-        if (a.type == "search" && PopupCtl.hasPopup) {
-            PopupCtl.close() // đóng cửa sổ nổi đang hiện
-            return true
-        }
-        if (a.type == "dismiss1") {
-            dismissEverything()
-            return true
-        }
-        if (a.type == "checkall") {
-            scrollTop() // như chạm vào chữ "Apps": con trỏ + danh sách lên đầu
-            return true
-        }
-        return false
+        val normal = longButtons.getOrNull(i) ?: return false
+        val pop = popupButtons.getOrNull(i)
+        val a = if (PopupCtl.hasPopup && pop != null && pop.type != "inherit") pop else normal
+        if (a.type == "none" || a.type == "inherit") return false
+        execAction(a)
+        return true
     }
 
     fun onDropItem(dragged: DItem, hoverKey: String?) {
@@ -1105,7 +1198,7 @@ fun HomePage(
                 .onGloballyPositioned { frameRect = it.boundsInWindow() },
             header = {
                 ScreenHeader(
-                    title = if (mode == 1) "All Apps" else if (popupMode) "iPod" else "Apps",
+                    title = if (mode == 1) "All Apps" else if (mode == 2) "Notifications" else if (popupMode) "iPod" else "Apps",
                     pal = pal,
                     onLongPress = onSettings,
                     onTap = { scrollTop() },
@@ -1117,7 +1210,12 @@ fun HomePage(
                     focus = focus,
                     leading = hdrLeading,
                     trailing = hdrTrailing,
-                    onSwipe = { d -> onMode(if (d > 0) 1 else 0) }
+                    onSwipe = { d ->
+                        // thứ tự trang từ trái sang phải: Notification history, Apps, All Apps
+                        val order = intArrayOf(2, 0, 1)
+                        val cur = order.indexOf(mode).coerceAtLeast(0)
+                        onMode(order[(cur + d).coerceIn(0, 2)])
+                    }
                 )
             }
         ) {
@@ -1134,7 +1232,7 @@ fun HomePage(
                     onPanelRect(listBounds)
                 },
                 footer = footer,
-                onFooter = { doGoogle() },
+                onFooter = { footerAction() },
                 widgets = widgetMap,
                 pinnedKeys = pinned.toSet(),
                 drag = if (searching) null else drag,
@@ -1171,6 +1269,14 @@ fun HomePage(
                 },
                 onMenuCancel = { menuTarget = null },
                 onDrop = { dragged, hk -> onDropItem(dragged, hk) },
+                onHistClick = { h ->
+                    selectKeyStop(h.key)
+                    openHist(h)
+                },
+                onHistLong = { h ->
+                    selectKeyStop(h.key)
+                    delTarget = h
+                },
                 onNotifClick = { n ->
                     selectNotifStop(n.key)
                     openNotif(n)
@@ -1202,36 +1308,6 @@ fun HomePage(
         )
         Spacer(Modifier.height(10.dp))
     }
-    if (!searching) {
-        PageDots(
-            mode, pal,
-            Modifier
-                .align(Alignment.TopCenter)
-                .offset {
-                    // chấm nằm ở 3/4 khoảng trống từ mép trên màn hình tới đỉnh bảng Apps (hạ thêm 1/2 so với trung điểm);
-                    // bảng Apps giữ nguyên vị trí (bảng cách Box 16dp)
-                    if (hole != null) {
-                        val panelTop = boxTop + 16.dp.toPx()
-                        val gap = panelTop - hole.bottom
-                        if (gap >= 10.dp.toPx()) {
-                            // chấm nằm giữa lỗ camera và bảng Apps
-                            val cyw = (hole.bottom + panelTop) / 2f
-                            IntOffset(0, (cyw - boxTop - 3.5.dp.toPx()).roundToInt())
-                        } else {
-                            // khe quá hẹp: đặt chấm bên phải lỗ camera, cùng độ cao với lỗ
-                            val cyw = (hole.top + hole.bottom) / 2f
-                            IntOffset(
-                                (hole.w / 2f + 22.dp.toPx()).roundToInt(),
-                                (cyw - boxTop - 3.5.dp.toPx()).roundToInt()
-                            )
-                        }
-                    } else {
-                        val cy = (16.dp.toPx() - boxTop) * 0.75f
-                        IntOffset(0, (cy - 3.5.dp.toPx()).roundToInt())
-                    }
-                }
-        )
-    }
     }
 
     menuTarget?.let { t ->
@@ -1253,6 +1329,21 @@ fun HomePage(
                 onTogglePin(app)
             },
             onWindow = { app -> launchAppWindowed(ctx, app, frameRect) }
+        )
+    }
+
+    delTarget?.let { h ->
+        AlertDialog(
+            onDismissRequest = { delTarget = null },
+            title = { Text("Xoá thông báo khỏi lịch sử?") },
+            text = { Text((h.e.title + "\n" + h.e.text).trim().take(200)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    HistoryStore.delete(ctx, h.e.id)
+                    delTarget = null
+                }) { Text("Xoá") }
+            },
+            dismissButton = { TextButton(onClick = { delTarget = null }) { Text("Huỷ") } }
         )
     }
 
@@ -1482,7 +1573,9 @@ fun AppList(
     onMenuCancel: () -> Unit = {},
     onDrop: (DItem, String?) -> Unit = { _, _ -> },
     onNotifClick: (NotifItem) -> Unit,
-    onNotifDismiss: (NotifItem) -> Unit
+    onNotifDismiss: (NotifItem) -> Unit,
+    onHistClick: (DHist) -> Unit = {},
+    onHistLong: (DHist) -> Unit = {}
 ) {
     val hlBrush = Brush.verticalGradient(listOf(lerp(pal.highlight, Color.White, 0.18f), pal.highlight))
     val band1 = lerp(pal.bg, Color.White, if (pal.dark) 0.10f else 0.35f)
@@ -1612,6 +1705,35 @@ fun AppList(
                         onBadge = { onBadge(d) }
                     )
                     is DWidget -> WidgetRow(d, frame)
+                    is DHist -> {
+                        val bodySel by remember(d.key, idx) {
+                            derivedStateOf {
+                                hl != null && hl.covers(state, idx, 0f, (hl.bodyH[d.key] ?: 0).toFloat())
+                            }
+                        }
+                        val actSel by remember(d.key, idx) {
+                            derivedStateOf {
+                                hl != null && (hl.actH[d.key] ?: 0) > 0 &&
+                                    hl.covers(
+                                        state, idx,
+                                        (hl.bodyH[d.key] ?: 0).toFloat(),
+                                        (hl.actH[d.key] ?: 0).toFloat()
+                                    )
+                            }
+                        }
+                        HistRow(
+                            d = d,
+                            bodySel = bodySel,
+                            actSel = actSel,
+                            curSub = if (hl != null && hl.selKey == d.key) hl.sub else -1,
+                            pal = pal,
+                            rowMod = frame,
+                            hl = hl,
+                            reply = replyCtl,
+                            onClick = onHistClick,
+                            onLong = onHistLong
+                        )
+                    }
                     is DNotif -> {
                         val bodySel by remember(d.key, idx) {
                             derivedStateOf {
@@ -2002,6 +2124,261 @@ private fun PinIcon(pinned: Boolean, color: Color, modifier: Modifier) {
     }
 }
 
+private fun formatHistTime(t: Long): String {
+    val now = java.util.Calendar.getInstance()
+    val c = java.util.Calendar.getInstance()
+    c.timeInMillis = t
+    val same = now.get(java.util.Calendar.YEAR) == c.get(java.util.Calendar.YEAR) &&
+        now.get(java.util.Calendar.DAY_OF_YEAR) == c.get(java.util.Calendar.DAY_OF_YEAR)
+    val f = java.text.SimpleDateFormat(if (same) "HH:mm" else "dd/MM HH:mm", java.util.Locale.getDefault())
+    return f.format(java.util.Date(t))
+}
+
+/**
+ * Dòng thông báo trong lịch sử: dòng đầu của mỗi nhóm gộp luôn icon tròn + tên app (+ số lượng) vào cùng 1 dòng
+ * được tô khi con trỏ trỏ tới; thông báo còn sống ở hệ thống thì có nút chức năng (con trỏ đi qua từng nút).
+ */
+@Composable
+private fun HistRow(
+    d: DHist,
+    bodySel: Boolean,
+    actSel: Boolean,
+    curSub: Int,
+    pal: Palette,
+    rowMod: Modifier,
+    hl: HlCtl?,
+    reply: ReplyCtl,
+    onClick: (DHist) -> Unit,
+    onLong: (DHist) -> Unit
+) {
+    val ctx = LocalContext.current
+    val fg = if (bodySel) pal.highlightFg else pal.screenFg
+    val afg = if (actSel) pal.highlightFg else pal.screenFg
+    val acts = d.actions
+    val replyFor = if (reply.key == d.key) reply.idx else -1
+    var replyText by remember { mutableStateOf("") }
+    val fr = remember { FocusRequester() }
+    val fm = LocalFocusManager.current
+    fun doSend() {
+        if (replyFor < 0 || replyFor >= acts.size) return
+        if (replyText.isBlank()) return
+        sendReply(ctx, acts[replyFor], replyText)
+        replyText = ""
+        reply.close()
+        try {
+            fm.clearFocus()
+        } catch (_: Exception) {
+        }
+    }
+    LaunchedEffect(replyFor) {
+        if (replyFor >= 0) {
+            try {
+                fr.requestFocus()
+            } catch (_: Exception) {
+            }
+        }
+    }
+    val app = d.app
+    Column(rowMod) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .onSizeChanged { hl?.setBody(d.key, it.height) }
+                .pointerInput(d.key) {
+                    detectTapGestures(onTap = { onClick(d) }, onLongPress = { onLong(d) })
+                }
+        ) {
+            if (d.header) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 14.dp, top = 8.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (app != null) {
+                        Image(
+                            bitmap = app.icon,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(fg.copy(alpha = 0.2f))
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        app?.label ?: d.e.pkg,
+                        color = fg,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (d.count > 1) {
+                        Text(
+                            d.count.toString(),
+                            color = fg.copy(alpha = 0.6f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .height(1.dp)
+                        .background(fg.copy(alpha = 0.15f))
+                )
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 14.dp, top = 6.dp, bottom = 8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        d.e.title.ifBlank { " " },
+                        color = fg,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        formatHistTime(d.e.time),
+                        color = fg.copy(alpha = 0.6f),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                if (d.e.text.isNotBlank()) {
+                    Text(
+                        d.e.text,
+                        color = fg.copy(alpha = 0.78f),
+                        fontSize = 13.5.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        // nút chức năng (chỉ có khi thông báo còn đang hiện ở hệ thống)
+        if (acts.isNotEmpty()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { hl?.setAct(d.key, it.height) }
+                    .padding(start = 4.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                acts.forEachIndexed { i, a ->
+                    if (i > 0) {
+                        Box(
+                            Modifier
+                                .width(1.dp)
+                                .height(16.dp)
+                                .background(afg.copy(alpha = 0.25f))
+                        )
+                    }
+                    val bubbled = curSub == i && acts.size >= 2
+                    val bubbleShape = RoundedCornerShape(16.dp)
+                    val bubbleMod = if (bubbled) {
+                        Modifier
+                            .shadow(2.dp, bubbleShape)
+                            .clip(bubbleShape)
+                            .background(Brush.verticalGradient(listOf(pal.headerTop, pal.headerBottom)))
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.05f))
+                                ),
+                                bubbleShape
+                            )
+                    } else {
+                        Modifier
+                    }
+                    Text(
+                        a.title,
+                        color = if (bubbled) pal.screenFg else afg,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .then(bubbleMod)
+                            .clickable {
+                                if (a.remote != null) reply.toggle(d.key, i) else sendPending(ctx, a.pi)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+        if (replyFor >= 0 && replyFor < acts.size) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(pal.screenFg.copy(alpha = 0.10f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    if (replyText.isEmpty()) {
+                        Text("Nhập trả lời…", color = pal.screenFg.copy(alpha = 0.45f), fontSize = 14.sp)
+                    }
+                    BasicTextField(
+                        value = replyText,
+                        onValueChange = { replyText = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = pal.screenFg, fontSize = 14.sp),
+                        cursorBrush = SolidColor(pal.screenFg),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { doSend() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(fr)
+                            .onPreviewKeyEvent { ev ->
+                                if ((ev.key == Key.Enter || ev.key == Key.NumPadEnter) && ev.type == KeyEventType.KeyDown) {
+                                    doSend()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                    )
+                }
+                Text(
+                    "Gửi",
+                    color = pal.highlight,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clickable {
+                            if (replyText.isBlank()) reply.close() else doSend()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun NotifRow(
     d: DNotif,
@@ -2343,9 +2720,16 @@ fun describe(a: BtnAction?): String {
         "pgdn" -> "Cuộn xuống 1 trang"
         "page" -> "Trang: " + a.label
         "swap" -> "Đổi qua lại Apps ↔ All Apps"
+        "history" -> "Mở Notification history"
+        "popupmode" -> "Bật / tắt chế độ iPod (popup)"
+        "scrolltop" -> "Cuộn danh sách về đầu"
+        "popupclose" -> "Đóng cửa sổ popup"
+        "popupfull" -> "Đưa popup ra toàn màn hình"
+        "popuptop" -> "Cuộn popup lên đầu"
+        "inherit" -> "Giống nhấn giữ thường"
         "search" -> "Tìm kiếm"
         "checkall" -> "Mở tất cả thông báo"
-        "dismiss1" -> "Tắt thông báo đang trỏ (nhấn giữ: tắt tất cả)"
+        "dismiss1" -> "Tắt thông báo đang trỏ"
         "dismissall" -> "Tắt tất cả thông báo (trừ đã ghim)"
         "app" -> "App: " + a.label
         "shortcut" -> "Shortcut: " + a.label
@@ -2358,6 +2742,7 @@ private class PickItem(val label: String, val onClick: () -> Unit)
 @Composable
 fun ActionPicker(
     slot: String,
+    kind: Int = 0,
     apps: List<AppInfo>,
     onPick: (BtnAction) -> Unit,
     onDismiss: () -> Unit
@@ -2392,20 +2777,30 @@ fun ActionPicker(
                     }
                 }
             }
-        else -> listOf(
-            PickItem("Mở app…") { stage = "apps" },
-            PickItem("Shortcut của app…") { stage = "shortcutApps" },
-            PickItem("Đổi qua lại Apps ↔ All Apps (icon 2 mũi tên)") { onPick(BtnAction("swap", "", "@swap")) },
-            PickItem("Chuyển sang Apps") { onPick(BtnAction("page", "1", "Home")) },
-            PickItem("Chuyển sang All Apps") { onPick(BtnAction("page", "2", "Apps")) },
-            PickItem("Tìm kiếm") { onPick(BtnAction("search", "", "@search")) },
-            PickItem("Cuộn lên 1 trang") { onPick(BtnAction("pgup", "", "◀◀")) },
-            PickItem("Cuộn xuống 1 trang") { onPick(BtnAction("pgdn", "", "▶▶")) },
-            PickItem("Cài đặt (MENU)") { onPick(BtnAction("settings", "", "MENU")) },
-            PickItem("Mở tất cả thông báo (nhãn vẫn là MENU)") { onPick(BtnAction("checkall", "", "MENU")) },
-            PickItem("Tắt thông báo đang trỏ (nhấn giữ: tắt tất cả, trừ đã ghim)") { onPick(BtnAction("dismiss1", "", "@dismissall")) },
-            PickItem("Không làm gì") { onPick(BtnAction("none", "", "")) }
-        )
+        else -> {
+            val l = ArrayList<PickItem>()
+            if (kind == 2) l.add(PickItem("Giống nhấn giữ thường") { onPick(BtnAction("inherit", "", "")) })
+            l.add(PickItem("Mở app…") { stage = "apps" })
+            l.add(PickItem("Shortcut của app…") { stage = "shortcutApps" })
+            l.add(PickItem("Đổi qua lại Apps ↔ All Apps (icon 2 mũi tên)") { onPick(BtnAction("swap", "", "@swap")) })
+            l.add(PickItem("Mở Notification history (bấm lần nữa để về Apps)") { onPick(BtnAction("history", "", "@history")) })
+            l.add(PickItem("Bật / tắt chế độ iPod (popup)") { onPick(BtnAction("popupmode", "", "")) })
+            l.add(PickItem("Chuyển sang Apps") { onPick(BtnAction("page", "1", "Home")) })
+            l.add(PickItem("Chuyển sang All Apps") { onPick(BtnAction("page", "2", "Apps")) })
+            l.add(PickItem("Tìm kiếm") { onPick(BtnAction("search", "", "@search")) })
+            l.add(PickItem("Cuộn lên 1 trang") { onPick(BtnAction("pgup", "", "◀◀")) })
+            l.add(PickItem("Cuộn xuống 1 trang") { onPick(BtnAction("pgdn", "", "▶▶")) })
+            l.add(PickItem("Cuộn danh sách về đầu") { onPick(BtnAction("scrolltop", "", "")) })
+            l.add(PickItem("Cài đặt (MENU)") { onPick(BtnAction("settings", "", "MENU")) })
+            l.add(PickItem("Mở tất cả thông báo (nhãn vẫn là MENU)") { onPick(BtnAction("checkall", "", "MENU")) })
+            l.add(PickItem("Tắt thông báo đang trỏ (xoá khỏi lịch sử có xác nhận)") { onPick(BtnAction("dismiss1", "", "@dismissall")) })
+            l.add(PickItem("Tắt tất cả thông báo (trừ đã ghim)") { onPick(BtnAction("dismissall", "", "@dismissall")) })
+            l.add(PickItem("Popup: đóng cửa sổ") { onPick(BtnAction("popupclose", "", "")) })
+            l.add(PickItem("Popup: đưa ra toàn màn hình") { onPick(BtnAction("popupfull", "", "")) })
+            l.add(PickItem("Popup: cuộn lên đầu") { onPick(BtnAction("popuptop", "", "")) })
+            l.add(PickItem("Không làm gì") { onPick(BtnAction("none", "", "")) })
+            l
+        }
     }
 
     AlertDialog(

@@ -2,6 +2,7 @@ package com.ipodlauncher
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Handler
@@ -21,7 +22,11 @@ object PopupCtl {
     var pkg by mutableStateOf<String?>(null)
         private set
 
+    private var app: AppInfo? = null
     private var bounds: Rect? = null
+    private var target: Rect? = null
+    private var relaunch: (() -> Unit)? = null
+    private var corrected = false
     private var seen = false
     private var launchedAt = 0L
 
@@ -32,11 +37,24 @@ object PopupCtl {
     val hasPopup: Boolean
         get() = pkg != null && seen
 
-    fun onLaunched(p: String) {
-        pkg = p
+    fun onLaunched(a: AppInfo, want: Rect, again: () -> Unit) {
+        app = a
+        pkg = a.component.packageName
+        target = want
+        relaunch = again
+        corrected = false
         seen = false
         bounds = null
         launchedAt = SystemClock.uptimeMillis()
+    }
+
+    fun clear() {
+        pkg = null
+        app = null
+        seen = false
+        bounds = null
+        target = null
+        relaunch = null
     }
 
     /** Gọi định kỳ khi đang có cửa sổ nổi: cập nhật vị trí, hoặc xoá khi cửa sổ đã đóng. */
@@ -47,10 +65,19 @@ object PopupCtl {
         if (b != null) {
             bounds = b
             seen = true
+            // Cửa sổ hiện sai chỗ / sai cỡ (app tự mở lại activity, hệ thống nhớ vị trí cũ...): mở lại 1 lần với đúng toạ độ
+            val t = target
+            if (!corrected && t != null) {
+                val tol = 90
+                if (Math.abs(b.left - t.left) > tol || Math.abs(b.top - t.top) > tol ||
+                    Math.abs(b.right - t.right) > tol || Math.abs(b.bottom - t.bottom) > tol
+                ) {
+                    corrected = true
+                    relaunch?.invoke()
+                }
+            }
         } else if (seen || SystemClock.uptimeMillis() - launchedAt > 6000L) {
-            pkg = null
-            seen = false
-            bounds = null
+            clear()
         }
     }
 
@@ -60,9 +87,23 @@ object PopupCtl {
         LauncherAccessibility.instance?.scrollPopup(b, -steps * 56f * density)
     }
 
+    /** Cuộn nội dung cửa sổ nổi lên đầu. */
+    fun scrollToTop() {
+        val p = pkg ?: return
+        val b = bounds ?: return
+        LauncherAccessibility.instance?.scrollPopupToTop(p, b)
+    }
+
     fun close() {
         val p = pkg ?: return
         LauncherAccessibility.instance?.closePopup(p)
+    }
+
+    /** Đưa app đang popup ra toàn màn hình. */
+    fun fullscreen(ctx: Context) {
+        val a = app ?: return
+        launchAppFullscreen(ctx, a)
+        clear()
     }
 }
 
@@ -94,9 +135,10 @@ class PopupScroller(private val svc: AccessibilityService, private val handler: 
 
     private fun pump() {
         if (busy || pendingDy == 0f) return
-        val margin = 28f * density
-        val top = b.top + margin
-        val bot = b.bottom - margin
+        // Chỉ trượt trong dải giữa cửa sổ (28% - 72% chiều cao): ngón tay không bao giờ đặt xuống thanh menu dưới / thanh tiêu đề
+        val h = b.height().toFloat()
+        val top = b.top + 0.28f * h
+        val bot = b.top + 0.72f * h
         if (top >= bot) {
             pendingDy = 0f
             return
@@ -104,6 +146,11 @@ class PopupScroller(private val svc: AccessibilityService, private val handler: 
         val down = pendingDy > 0f // ngón tay đi xuống
         val s = stroke
         if (s == null) {
+            // nét mới mà quãng trượt nhỏ hơn ngưỡng kéo của Android sẽ thành 1 cú chạm (vd bấm trúng ô địa chỉ của Chrome): bỏ phần dư
+            if (abs(pendingDy) < 30f * density) {
+                pendingDy = 0f
+                return
+            }
             curX = b.exactCenterX()
             curY = if (down) top else bot
         }
@@ -149,6 +196,49 @@ class PopupScroller(private val svc: AccessibilityService, private val handler: 
             stroke = null
             pendingDy = 0f
         }
+    }
+
+    private var flingsLeft = 0
+
+    /** Dự phòng khi app không cho Trợ năng cuộn: vuốt nhanh xuống nhiều lần để về đầu. */
+    fun flingToTop(bounds: Rect) {
+        b.set(bounds)
+        pendingDy = 0f
+        handler.removeCallbacks(liftRun)
+        if (stroke != null) lift()
+        flingsLeft = 7
+        handler.postDelayed({ doFling() }, 150)
+    }
+
+    private fun doFling() {
+        if (flingsLeft <= 0) return
+        if (busy || stroke != null) {
+            handler.postDelayed({ doFling() }, 100)
+            return
+        }
+        flingsLeft--
+        val h = b.height().toFloat()
+        val path = Path()
+        path.moveTo(b.exactCenterX(), b.top + 0.28f * h)
+        path.lineTo(b.exactCenterX(), b.top + 0.72f * h)
+        busy = true
+        val ok = svc.dispatchGesture(
+            GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 90L))
+                .build(),
+            object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    busy = false
+                    handler.postDelayed({ doFling() }, 120)
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    busy = false
+                }
+            },
+            handler
+        )
+        if (!ok) busy = false
     }
 
     private fun lift() {

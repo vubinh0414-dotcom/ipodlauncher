@@ -22,6 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -204,12 +206,19 @@ fun SettingsPage(
     onSysAnim: (Boolean) -> Unit,
     buttons: List<BtnAction>,
     onSetButton: (Int, BtnAction) -> Unit,
+    longButtons: List<BtnAction>,
+    popupButtons: List<BtnAction>,
+    onSetLong: (Int, BtnAction) -> Unit,
+    onSetPopup: (Int, BtnAction) -> Unit,
+    histDays: Int,
+    onHistDays: (Int) -> Unit,
     onClose: () -> Unit
 ) {
     val ctx = LocalContext.current
     var pick by remember { mutableIntStateOf(-1) }
     var showHome by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
+    var showHist by remember { mutableStateOf(false) }
     val baseInt = if (dark) ts.darkBase else ts.lightBase
     val c = Color(baseInt)
     val slots = listOf("Trên", "Trái", "Phải", "Dưới")
@@ -339,8 +348,27 @@ fun SettingsPage(
 
             Sec(pal, "4 NÚT VÒNG TRÒN")
             slots.forEachIndexed { i, s ->
-                SRow(pal, s, value = describe(buttons.getOrNull(i)), onClick = { pick = i })
+                SRow(pal, s + " · nhấn", value = describe(buttons.getOrNull(i)), onClick = { pick = i * 3 })
+                SRow(pal, s + " · nhấn giữ", value = describe(longButtons.getOrNull(i)), onClick = { pick = i * 3 + 1 })
+                SRow(
+                    pal, s + " · nhấn giữ khi có popup",
+                    value = describe(popupButtons.getOrNull(i)),
+                    onClick = { pick = i * 3 + 2 }
+                )
             }
+
+            Sec(pal, "LỊCH SỬ THÔNG BÁO")
+            SRow(
+                pal, "Lưu lịch sử trong",
+                value = when (histDays) {
+                    7 -> "7 ngày"
+                    30 -> "30 ngày"
+                    90 -> "3 tháng"
+                    0 -> "Vĩnh viễn"
+                    else -> histDays.toString() + " ngày"
+                },
+                onClick = { showHist = true }
+            )
 
             Sec(pal, "SAO LƯU")
             SRow(pal, "Sao lưu cài đặt ra file", onClick = { env.startBackup() })
@@ -355,14 +383,49 @@ fun SettingsPage(
     }
 
     if (pick >= 0) {
+        val pSlot = pick / 3
+        val pKind = pick % 3
         ActionPicker(
-            slot = slots[pick],
+            slot = slots[pSlot] + when (pKind) {
+                0 -> " · nhấn"
+                1 -> " · nhấn giữ"
+                else -> " · nhấn giữ khi có popup"
+            },
+            kind = pKind,
             apps = apps,
-            onPick = {
-                onSetButton(pick, it)
+            onPick = { a ->
+                when (pKind) {
+                    0 -> onSetButton(pSlot, a)
+                    1 -> onSetLong(pSlot, a)
+                    else -> onSetPopup(pSlot, a)
+                }
                 pick = -1
             },
             onDismiss = { pick = -1 }
+        )
+    }
+    if (showHist) {
+        AlertDialog(
+            onDismissRequest = { showHist = false },
+            title = { Text("Lưu lịch sử thông báo") },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showHist = false }) { Text("Huỷ") } },
+            text = {
+                Column {
+                    for ((d, label) in listOf(7 to "7 ngày", 30 to "30 ngày", 90 to "3 tháng", 0 to "Vĩnh viễn")) {
+                        Text(
+                            (if (histDays == d) "✓  " else "      ") + label,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onHistDays(d)
+                                    showHist = false
+                                }
+                                .padding(vertical = 13.dp, horizontal = 4.dp)
+                        )
+                    }
+                }
+            }
         )
     }
     if (showHome) {

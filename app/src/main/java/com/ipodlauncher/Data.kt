@@ -482,6 +482,39 @@ class Prefs(ctx: Context) {
     fun setButton(i: Int, a: BtnAction) {
         sp.edit().putString("btn$i", a.encode()).apply()
     }
+
+    /** Nhấn giữ nút: chưa cài thì suy ra từ chức năng nhấn thường (giữ nguyên hành vi cũ). */
+    fun longButton(i: Int): BtnAction =
+        BtnAction.decode(sp.getString("btnL$i", null)) ?: when (button(i).type) {
+            "dismiss1" -> BtnAction("dismissall", "", "")
+            "checkall" -> BtnAction("scrolltop", "", "")
+            "swap" -> BtnAction("popupmode", "", "")
+            else -> BtnAction("none", "", "")
+        }
+
+    fun setLongButton(i: Int, a: BtnAction) {
+        sp.edit().putString("btnL$i", a.encode()).apply()
+    }
+
+    /** Nhấn giữ nút khi đang có cửa sổ popup: chưa cài thì suy ra từ chức năng nhấn thường. */
+    fun popupButton(i: Int): BtnAction =
+        BtnAction.decode(sp.getString("btnP$i", null)) ?: when {
+            button(i).type == "swap" -> BtnAction("popupfull", "", "")
+            button(i).type == "search" -> BtnAction("popupclose", "", "")
+            i == 0 -> BtnAction("popuptop", "", "")
+            else -> BtnAction("inherit", "", "")
+        }
+
+    fun setPopupButton(i: Int, a: BtnAction) {
+        sp.edit().putString("btnP$i", a.encode()).apply()
+    }
+
+    /** Số ngày lưu lịch sử thông báo (0 = vĩnh viễn). */
+    fun historyDays(): Int = sp.getInt("hist_days", 30)
+
+    fun saveHistoryDays(d: Int) {
+        sp.edit().putInt("hist_days", d).apply()
+    }
 }
 
 class Haptics(ctx: Context) {
@@ -586,6 +619,12 @@ fun openSystemSettings(ctx: Context) {
 fun launchAppWindowed(ctx: Context, app: AppInfo, r: Rect) {
     Stats.hit(app.key)
     val bounds = android.graphics.Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
+    PopupCtl.onLaunched(app, bounds) { startWindowed(ctx, app, bounds) }
+    startWindowed(ctx, app, bounds)
+}
+
+/** Tuỳ chọn mở Activity thành cửa sổ nổi đúng toạ độ [bounds]. */
+fun windowedBundle(bounds: android.graphics.Rect): Bundle {
     val bundle: Bundle = try {
         val o = ActivityOptions.makeBasic()
         o.setLaunchBounds(bounds)
@@ -597,7 +636,11 @@ fun launchAppWindowed(ctx: Context, app: AppInfo, r: Rect) {
         bundle.putInt("android.activity.windowingMode", 5) // WINDOWING_MODE_FREEFORM
     } catch (_: Exception) {
     }
-    PopupCtl.onLaunched(app.component.packageName)
+    return bundle
+}
+
+private fun startWindowed(ctx: Context, app: AppInfo, bounds: android.graphics.Rect) {
+    val bundle = windowedBundle(bounds)
     try {
         val la = ctx.getSystemService(LauncherApps::class.java) ?: throw IllegalStateException()
         if (app.shortcutId != null) {
@@ -611,6 +654,36 @@ fun launchAppWindowed(ctx: Context, app: AppInfo, r: Rect) {
                 .addCategory(Intent.CATEGORY_LAUNCHER)
                 .setComponent(app.component)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            ctx.startActivity(i, bundle)
+        } catch (_: Exception) {
+        }
+    }
+}
+
+/** Đưa app đang là cửa sổ nổi ra toàn màn hình (mở lại với chế độ cửa sổ fullscreen). */
+fun launchAppFullscreen(ctx: Context, app: AppInfo) {
+    val bundle: Bundle = try {
+        ActivityOptions.makeBasic().toBundle() ?: Bundle()
+    } catch (e: Exception) {
+        Bundle()
+    }
+    try {
+        bundle.putInt("android.activity.windowingMode", 1) // WINDOWING_MODE_FULLSCREEN
+    } catch (_: Exception) {
+    }
+    try {
+        val la = ctx.getSystemService(LauncherApps::class.java) ?: throw IllegalStateException()
+        if (app.shortcutId != null) {
+            la.startShortcut(app.component.packageName, app.shortcutId, null, bundle, app.user)
+        } else {
+            la.startMainActivity(app.component, app.user, null, bundle)
+        }
+    } catch (e: Exception) {
+        try {
+            val i = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setComponent(app.component)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ctx.startActivity(i, bundle)
         } catch (_: Exception) {
         }

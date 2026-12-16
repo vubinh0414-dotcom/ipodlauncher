@@ -60,6 +60,34 @@ fun sendPending(ctx: Context, pi: PendingIntent?, fill: Intent? = null) {
     }
 }
 
+/** Chế độ iPod: mở thông báo thành cửa sổ nổi vừa khung Apps (không có PendingIntent thì mở app của nó). */
+fun openNotifWindowed(ctx: Context, n: NotifItem, app: AppInfo?, r: androidx.compose.ui.geometry.Rect) {
+    val pi = n.intent
+    if (pi == null) {
+        if (app != null) launchAppWindowed(ctx, app, r) else openNotifItem(ctx, n)
+        return
+    }
+    val bounds = android.graphics.Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
+    val send = {
+        try {
+            val opts = ActivityOptions.makeBasic()
+            opts.setLaunchBounds(bounds)
+            if (Build.VERSION.SDK_INT >= 34) {
+                opts.setPendingIntentBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+            }
+            val b = opts.toBundle() ?: android.os.Bundle()
+            b.putInt("android.activity.windowingMode", 5) // freeform
+            pi.send(ctx, 0, null, null, null, null, b)
+        } catch (e: Exception) {
+            sendPending(ctx, pi)
+        }
+    }
+    if (app != null) PopupCtl.onLaunched(app, bounds) { send() }
+    send()
+}
+
 /** Mở thông báo; bản khôi phục từ đĩa không còn PendingIntent nên mở app của nó. */
 fun openNotifItem(ctx: Context, n: NotifItem) {
     if (n.intent != null) {
@@ -287,6 +315,7 @@ class NotifService : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
         Handler(Looper.getMainLooper()).post { NotifStore.initPins(applicationContext) }
+        HistoryStore.purge(applicationContext)
         refresh()
     }
 
@@ -296,6 +325,7 @@ class NotifService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (sbn != null) HistoryStore.record(applicationContext, sbn)
         refresh()
     }
 
@@ -376,6 +406,64 @@ class LauncherAccessibility : AccessibilityService() {
 
     fun scrollPopup(b: android.graphics.Rect, dy: Float) {
         scroller?.add(dy, b)
+    }
+
+    private var topPkg = ""
+    private var topTries = 0
+    private var topBounds = android.graphics.Rect()
+
+    /**
+     * Cuộn nội dung cửa sổ nổi lên đầu: tìm vùng cuộn dọc lớn nhất có thể cuộn lên rồi cuộn lặp lại tới khi hết;
+     * app không cho Trợ năng cuộn thì vuốt nhanh nhiều lần.
+     */
+    fun scrollPopupToTop(pkg: String, b: android.graphics.Rect) {
+        topPkg = pkg
+        topTries = 0
+        topBounds = android.graphics.Rect(b)
+        handler.removeCallbacks(topStep)
+        handler.post(topStep)
+    }
+
+    private class ScrollScan {
+        var upNode: android.view.accessibility.AccessibilityNodeInfo? = null
+        var upArea = 0
+        var any = false
+        var count = 0
+    }
+
+    private fun scanScrollable(n: android.view.accessibility.AccessibilityNodeInfo?, s: ScrollScan, depth: Int) {
+        if (n == null || s.count > 600 || depth > 30) return
+        s.count++
+        if (n.isScrollable) {
+            s.any = true
+            val up = android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
+            if (n.actionList.any { it.id == up }) {
+                val r = android.graphics.Rect()
+                n.getBoundsInScreen(r)
+                val a = r.width() * r.height()
+                if (a > s.upArea) {
+                    s.upArea = a
+                    s.upNode = n
+                }
+            }
+        }
+        for (i in 0 until n.childCount) scanScrollable(n.getChild(i), s, depth + 1)
+    }
+
+    private val topStep = object : Runnable {
+        override fun run() {
+            val w = findPopupWindow(this@LauncherAccessibility, topPkg) ?: return
+            val root = w.root ?: return
+            val s = ScrollScan()
+            scanScrollable(root, s, 0)
+            val node = s.upNode
+            if (node != null) {
+                node.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id)
+                if (topTries++ < 80) handler.postDelayed(this, 140)
+            } else if (!s.any && topTries == 0) {
+                scroller?.flingToTop(topBounds)
+            }
+        }
     }
 
     /** Đóng cửa sổ nổi: chạm vào thanh quai ở mép trên để cửa sổ nhận focus, rồi bấm Back cho tới khi cửa sổ biến mất. */
