@@ -1139,7 +1139,6 @@ fun HomePage(
     val dens = LocalDensity.current
     val displayNow by rememberUpdatedState(display)
     val layoutNow by rememberUpdatedState(layout)
-    val modeNow by rememberUpdatedState(mode)
     val onLayoutNow by rememberUpdatedState(onLayout)
     val searchAppsNow by rememberUpdatedState(searchApps)
     LaunchedEffect(drag.item) {
