@@ -6,6 +6,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -70,15 +72,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -95,6 +101,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.drawscope.rotate as rotateDraw
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -130,6 +140,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -302,6 +313,17 @@ fun LauncherRoot(apps: List<AppInfo>, prefs: Prefs, env: MainActivity) {
             "swap" -> mode = if (mode == 0) 1 else if (mode == 1) 0 else 1
             // mở Notification history; đang ở đó thì quay về Apps
             "history" -> mode = if (mode == 2) 0 else 2
+            // thứ tự tab: Notifications - Apps - All Apps; ở đầu / cuối thì không đi tiếp
+            "tabprev" -> {
+                val order = intArrayOf(2, 0, 1)
+                val i = order.indexOf(mode)
+                if (i > 0) mode = order[i - 1]
+            }
+            "tabnext" -> {
+                val order = intArrayOf(2, 0, 1)
+                val i = order.indexOf(mode)
+                if (i in 0..1) mode = order[i + 1]
+            }
             "popupmode" -> {
                 popupMode = !popupMode
                 prefs.savePopupMode(popupMode)
@@ -618,6 +640,60 @@ fun HomePage(
         }
     }
     val appByNkey = remember(apps) { apps.associateBy { it.nkey } }
+
+    // ----- Chuyển tab (Notifications - Apps - All Apps): hiệu ứng lướt trang như màn hình iPhone + vuốt ngón tay -----
+    val tabOrder = intArrayOf(2, 0, 1)
+    val ss = remember { SlideCtl(mode) }
+    fun titleOf(m: Int): String =
+        if (m == 1) "All Apps" else if (m == 2) "Notifications" else if (popupMode) "iPod" else "Apps"
+    if (ss.lastMode != mode) {
+        if (ss.suppress) {
+            // huỷ kéo: quay về trang cũ, không hiệu ứng
+            ss.suppress = false
+            ss.manual = false
+            ss.dir = 0
+            ss.prevTitle = ""
+            ss.parity = 1 - ss.parity
+            ss.lastMode = mode
+        } else {
+            val dd = tabOrder.indexOf(mode) - tabOrder.indexOf(ss.lastMode)
+            ss.dir = if (dd > 0) 1 else -1
+            ss.prevTitle = titleOf(ss.lastMode)
+            ss.parity = 1 - ss.parity // lớp ghi hình trang cũ bị đóng băng, trang mới ghi vào lớp kia
+            ss.lastMode = mode
+            ss.start = System.nanoTime()
+        }
+    }
+    val slideManual = remember { mutableFloatStateOf(0f) } // tiến độ khi kéo bằng ngón tay (0..1)
+    val edgePx = remember { mutableFloatStateOf(0f) }       // kéo căng khi đã ở tab đầu / cuối
+    val slideFrame = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(mode) {
+        val st = ss.start
+        if (ss.dir != 0 && st > 0L) {
+            while (true) {
+                val t = withFrameNanos { it }
+                slideFrame.longValue = t
+                if (t - st >= SLIDE_NS) break
+            }
+        }
+    }
+    val slideP: () -> Float = {
+        if (ss.manual) {
+            slideManual.floatValue
+        } else {
+            val x = ((slideFrame.longValue - ss.start).toFloat() / SLIDE_NS.toFloat()).coerceIn(0f, 1f)
+            1f - (1f - x) * (1f - x) * (1f - x)
+        }
+    }
+    val modeNow by rememberUpdatedState(mode)
+    val onModeNow by rememberUpdatedState(onMode)
+    val tabSwitch by rememberUpdatedState<(Int) -> Unit> { d ->
+        val cur = tabOrder.indexOf(mode).coerceAtLeast(0)
+        val nx = (cur + d).coerceIn(0, 2)
+        if (nx != cur) onMode(tabOrder[nx])
+    }
+    val layerA = rememberGraphicsLayer()
+    val layerB = rememberGraphicsLayer()
 
     val searchEntries: List<ListEntry> = remember(searchApps, query, searching) {
         if (!searching) emptyList()
@@ -1195,10 +1271,108 @@ fun HomePage(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .onGloballyPositioned { frameRect = it.boundsInWindow() },
+                .onGloballyPositioned { frameRect = it.boundsInWindow() }
+                .pointerInput(searching, selectMode) {
+                    // Vuốt ngang để đổi tab: trang bên cạnh hiện ra ngay và đi theo ngón tay như màn hình iPhone
+                    if (!searching && !selectMode) {
+                        var tot = 0f
+                        var dragging = false
+                        var edge = false
+                        var dirD = 0
+                        var oldMode = 0
+                        var vel = 0f
+                        var lastT = 0L
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                tot = 0f
+                                dragging = false
+                                edge = false
+                                dirD = 0
+                                vel = 0f
+                                lastT = 0L
+                            },
+                            onDragEnd = {
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                if (dragging) {
+                                    val p = slideManual.floatValue
+                                    val toward = -dirD * vel // > 0: ngón tay đang đi theo hướng hoàn tất
+                                    val complete = if (toward > 0.7f) true else if (toward < -0.7f) false else p > 0.4f
+                                    val om = oldMode
+                                    val ms = (((if (complete) 1f - p else p) * 240f) + 60f).toInt()
+                                    scope.launch {
+                                        animate(
+                                            p, if (complete) 1f else 0f,
+                                            animationSpec = tween(ms, easing = LinearOutSlowInEasing)
+                                        ) { v, _ -> slideManual.floatValue = v }
+                                        if (complete) {
+                                            ss.start = 0L
+                                            ss.manual = false
+                                        } else {
+                                            ss.suppress = true
+                                            onModeNow(om)
+                                        }
+                                    }
+                                } else if (edge) {
+                                    scope.launch {
+                                        animate(edgePx.floatValue, 0f, animationSpec = tween(200)) { v, _ ->
+                                            edgePx.floatValue = v
+                                        }
+                                    }
+                                }
+                                dragging = false
+                                edge = false
+                            },
+                            onDragCancel = {
+                                if (dragging) {
+                                    val om = oldMode
+                                    scope.launch {
+                                        animate(slideManual.floatValue, 0f, animationSpec = tween(160)) { v, _ ->
+                                            slideManual.floatValue = v
+                                        }
+                                        ss.suppress = true
+                                        onModeNow(om)
+                                    }
+                                } else if (edge) {
+                                    edgePx.floatValue = 0f
+                                }
+                                dragging = false
+                                edge = false
+                            },
+                            onHorizontalDrag = { change, dx ->
+                                if (drag.item == null) {
+                                    tot += dx
+                                    val dt = change.uptimeMillis - lastT
+                                    if (lastT != 0L && dt > 0L) vel = 0.7f * vel + 0.3f * (dx / dt.toFloat())
+                                    lastT = change.uptimeMillis
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    if (!dragging && !edge) {
+                                        val d = if (tot < 0f) 1 else -1
+                                        val cur = tabOrder.indexOf(modeNow)
+                                        val nx = cur + d
+                                        if (cur >= 0 && nx in 0..2) {
+                                            dirD = d
+                                            oldMode = modeNow
+                                            ss.manual = true
+                                            slideManual.floatValue = 0f
+                                            dragging = true
+                                            onModeNow(tabOrder[nx])
+                                        } else {
+                                            edge = true
+                                        }
+                                    }
+                                    if (dragging) {
+                                        slideManual.floatValue = (-dirD * tot / w).coerceIn(0f, 1f)
+                                    } else if (edge) {
+                                        edgePx.floatValue = (tot * 0.35f).coerceIn(-w * 0.25f, w * 0.25f)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                },
             header = {
                 ScreenHeader(
-                    title = if (mode == 1) "All Apps" else if (mode == 2) "Notifications" else if (popupMode) "iPod" else "Apps",
+                    title = titleOf(mode),
                     pal = pal,
                     onLongPress = onSettings,
                     onTap = { scrollTop() },
@@ -1210,15 +1384,31 @@ fun HomePage(
                     focus = focus,
                     leading = hdrLeading,
                     trailing = hdrTrailing,
-                    onSwipe = { d ->
-                        // thứ tự trang từ trái sang phải: Notification history, Apps, All Apps
-                        val order = intArrayOf(2, 0, 1)
-                        val cur = order.indexOf(mode).coerceAtLeast(0)
-                        onMode(order[(cur + d).coerceIn(0, 2)])
-                    }
+                    prevTitle = ss.prevTitle,
+                    slideDir = ss.dir,
+                    slideProgress = slideP
                 )
             }
         ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .drawWithContent {
+                        val rec = if (ss.parity == 0) layerA else layerB
+                        val frozen = if (ss.parity == 0) layerB else layerA
+                        rec.record(this, layoutDirection, IntSize(size.width.roundToInt(), size.height.roundToInt())) {
+                            this@drawWithContent.drawContent()
+                        }
+                        val p = slideP()
+                        if (ss.dir != 0 && p < 1f) {
+                            translate(left = -ss.dir * p * size.width) { drawLayer(frozen) }
+                            translate(left = ss.dir * (1f - p) * size.width) { drawLayer(rec) }
+                        } else {
+                            translate(left = edgePx.floatValue) { drawLayer(rec) }
+                        }
+                    }
+            ) {
             AppList(
                 display = display,
                 selectedKey = selectedKey,
@@ -1286,6 +1476,7 @@ fun HomePage(
                     NotifStore.remove(n)
                 }
             )
+            }
         }
         Spacer(Modifier.height(30.dp))
         ClickWheel(
@@ -1295,10 +1486,7 @@ fun HomePage(
             labelColor = pal.label,
             shadow = pal.shadow,
             labels = buttons.mapIndexed { i, b ->
-                // "Notifications" ở nút trái + "All Apps" ở nút phải (đúng vị trí so với bảng Apps) => mũi tên như iPod thật
-                if (i == 1 && b.type == "history") "@prev"
-                else if (i == 2 && (b.type == "swap" || (b.type == "page" && b.arg == "2"))) "@next"
-                else if ((i == 1 || i == 2) && b.type == "page") (if (i == 1) "◀◀" else "▶▶")
+                if ((i == 1 || i == 2) && b.type == "page") (if (i == 1) "◀◀" else "▶▶")
                 else if (b.type == "dismiss1" || b.type == "dismissall") "@dismissall"
                 else b.label
             },
@@ -1375,6 +1563,21 @@ fun HomePage(
             dismissButton = { TextButton(onClick = { naming = false }) { Text("Huỷ") } }
         )
     }
+}
+
+private const val SLIDE_NS = 300_000_000L
+
+/** Trạng thái hiệu ứng lướt trang khi đổi tab (lastMode / hướng / lớp đang ghi hình / thời điểm bắt đầu). */
+private class SlideCtl(initialMode: Int) {
+    var lastMode = initialMode
+    var dir = 0
+    var parity = 0
+    var prevTitle = ""
+    var start = 0L
+    /** Đang kéo theo ngón tay (hoặc đang chạy nốt sau khi nhả): tiến độ lấy từ ngón tay chứ không theo đồng hồ. */
+    var manual = false
+    /** Lần đổi trang kế tiếp là quay về trang cũ sau khi huỷ kéo: không chạy hiệu ứng. */
+    var suppress = false
 }
 
 /** 2 chấm báo đang ở Apps (trái) hay All Apps (phải): chấm sáng lớn hơn chấm mờ một chút. */
@@ -1461,15 +1664,21 @@ fun ScreenHeader(
     focus: FocusRequester? = null,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
-    onSwipe: ((Int) -> Unit)? = null
+    onSwipe: ((Int) -> Unit)? = null,
+    prevTitle: String? = null,
+    slideDir: Int = 0,
+    slideProgress: () -> Float = { 1f }
 ) {
     val tapNow by rememberUpdatedState(onTap)
     val longNow by rememberUpdatedState(onLongPress)
     val swipeNow by rememberUpdatedState(onSwipe)
+    var hdrW by remember { mutableFloatStateOf(1f) }
+    val twPx = with(LocalDensity.current) { 24.dp.toPx() } // chữ lướt ~2 chữ cái thì biến mất
     Box(
         Modifier
             .fillMaxWidth()
             .height(40.dp)
+            .onSizeChanged { hdrW = it.width.toFloat() }
             .background(Brush.verticalGradient(listOf(pal.headerTop, pal.headerBottom)))
             .pointerInput(searching) {
                 if (!searching) detectTapGestures(onTap = { tapNow() }, onLongPress = { longNow() })
@@ -1532,7 +1741,32 @@ fun ScreenHeader(
                 )
             }
         } else {
-            Text(title, color = pal.screenFg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(
+                title,
+                color = pal.screenFg,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.graphicsLayer {
+                    // chữ của trang mới: từ mép lướt vào, chỉ hiện ra ở đoạn cuối (~2 chữ cái)
+                    val off = slideDir * (1f - slideProgress()) * hdrW
+                    translationX = off
+                    alpha = (1f - abs(off) / twPx).coerceIn(0f, 1f)
+                }
+            )
+            if (prevTitle != null && slideDir != 0) {
+                Text(
+                    prevTitle,
+                    color = pal.screenFg,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.graphicsLayer {
+                        // chữ của trang cũ: lướt đi và biến mất sau ~2 chữ cái
+                        val off = -slideDir * slideProgress() * hdrW
+                        translationX = off
+                        alpha = (1f - abs(off) / twPx).coerceIn(0f, 1f)
+                    }
+                )
+            }
             if (leading != null) {
                 Box(
                     Modifier
@@ -2735,6 +2969,8 @@ fun describe(a: BtnAction?): String {
         "page" -> "Trang: " + a.label
         "swap" -> "Đổi qua lại Apps ↔ All Apps"
         "history" -> "Mở Notification history"
+        "tabprev" -> "Chuyển sang tab bên trái (Notifications ← Apps ← All Apps)"
+        "tabnext" -> "Chuyển sang tab bên phải (Notifications → Apps → All Apps)"
         "popupmode" -> "Bật / tắt chế độ iPod (popup)"
         "scrolltop" -> "Cuộn danh sách về đầu"
         "popupclose" -> "Đóng cửa sổ popup"
@@ -2797,6 +3033,8 @@ fun ActionPicker(
             l.add(PickItem("Mở app…") { stage = "apps" })
             l.add(PickItem("Shortcut của app…") { stage = "shortcutApps" })
             l.add(PickItem("Đổi qua lại Apps ↔ All Apps (icon 2 mũi tên)") { onPick(BtnAction("swap", "", "@swap")) })
+            l.add(PickItem("Chuyển sang tab bên trái (icon ⏮)") { onPick(BtnAction("tabprev", "", "@prev")) })
+            l.add(PickItem("Chuyển sang tab bên phải (icon ⏭)") { onPick(BtnAction("tabnext", "", "@next")) })
             l.add(PickItem("Mở Notification history (bấm lần nữa để về Apps)") { onPick(BtnAction("history", "", "@history")) })
             l.add(PickItem("Bật / tắt chế độ iPod (popup)") { onPick(BtnAction("popupmode", "", "")) })
             l.add(PickItem("Chuyển sang Apps") { onPick(BtnAction("page", "1", "Home")) })
