@@ -82,13 +82,18 @@ class MainActivity : ComponentActivity() {
             val ok = text != null && Backup.restore(this, text) { id -> widgetMgr.getAppWidgetInfo(id) != null }
             runOnUiThread {
                 if (ok) {
-                    val rep = Backup.report
-                    Toast.makeText(
-                        this,
-                        "Đã khôi phục" + (if (rep.isNotEmpty()) ". " + rep else ""),
-                        Toast.LENGTH_LONG
-                    ).show()
-                    recreate()
+                    val rep = Backup.detail.ifEmpty { Backup.report }
+                    val b = android.app.AlertDialog.Builder(this)
+                        .setTitle("Kết quả khôi phục")
+                        .setMessage(rep.ifEmpty { "Đã khôi phục." })
+                        .setPositiveButton("Sao chép") { _, _ ->
+                            val cm = getSystemService(android.content.ClipboardManager::class.java)
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("restore", rep))
+                            Toast.makeText(this, "Đã sao chép", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Đóng", null)
+                        .setOnDismissListener { recreate() }
+                    b.show()
                 } else {
                     Toast.makeText(this, "File sao lưu không hợp lệ", Toast.LENGTH_SHORT).show()
                 }

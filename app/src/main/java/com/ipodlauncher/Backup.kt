@@ -112,6 +112,10 @@ object Backup {
     @Volatile
     var report: String = ""
 
+    /** Báo cáo đầy đủ (hiện trong hộp thoại, có nút sao chép). */
+    @Volatile
+    var detail: String = ""
+
     private val RX_UID_END = Regex("@(\\d+)$")
     private fun baseOf(k: String) = RX_UID_END.replace(k, "")
     private fun uidOfKey(k: String) = RX_UID_END.find(k)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
@@ -151,6 +155,18 @@ object Backup {
                 }
             }
         }
+        // Vòng 2: cùng gói nhưng khác tên activity giữa 2 máy -> ghép theo gói (bỏ qua shortcut)
+        val pkgMissing = missing.filter { it !in map && !it.startsWith("s:") }
+        for ((pkg, unres) in pkgMissing.groupBy { baseOf(it).substringBefore('/') }) {
+            val free = apps.filter { it.shortcutId == null && it.component.packageName == pkg && it.key !in claimed }
+                .map { it.key }.sortedBy { uidOfKey(it) }
+            unres.sortedBy { uidOfKey(it) }.forEachIndexed { i, k ->
+                if (i < free.size) {
+                    map[k] = free[i]
+                    claimed.add(free[i])
+                }
+            }
+        }
         if (map.isNotEmpty()) {
             fun m(k: String) = map[k] ?: k
             fun fix(l: Layout) = Layout(
@@ -164,6 +180,10 @@ object Backup {
             if (hidden.isNotEmpty()) ed.putString("hidden", hidden.joinToString("\n") { m(it) })
             ed.commit()
         }
+        val leftKeys = missing.filter { it !in map }
+        detail = "Đã ghép lại " + map.size + " / " + missing.size + " khoá app không khớp.\n\n" +
+            "Chưa ghép được (" + leftKeys.size + "):\n" + leftKeys.joinToString("\n") +
+            "\n\nĐã ghép:\n" + map.entries.joinToString("\n") { it.key + "  ->  " + it.value }
         val left = missing.filter { it !in map }.map { baseOf(it).removePrefix("s:").substringBefore('/') }.distinct()
         return "Đã ghép lại " + map.size + " app" +
             (if (left.isEmpty()) "" else ". Chưa thấy trên máy này (" + left.size + "): " + left.take(6).joinToString(", "))
