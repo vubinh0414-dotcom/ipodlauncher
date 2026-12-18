@@ -700,6 +700,22 @@ fun HomePage(
         }
     }
     val modeNow by rememberUpdatedState(mode)
+    // Chấm xanh: thông báo đến sau lần cuối rời bảng Notifications
+    val seenPrev = remember { intArrayOf(-1) }
+    LaunchedEffect(mode) {
+        HistSeen.init(ctx)
+        if (seenPrev[0] == 2 && mode != 2) HistSeen.leave(ctx)
+        if (mode == 2) HistSeen.enter()
+        seenPrev[0] = mode
+    }
+    DisposableEffect(ctx) {
+        val lc = (ctx as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP && modeNow == 2) HistSeen.leave(ctx)
+        }
+        lc?.addObserver(obs)
+        onDispose { lc?.removeObserver(obs) }
+    }
     val onModeNow by rememberUpdatedState(onMode)
     val tabSwitch by rememberUpdatedState<(Int) -> Unit> { d ->
         val cur = tabOrder.indexOf(mode).coerceAtLeast(0)
@@ -2488,10 +2504,18 @@ private fun HistRow(
                     detectTapGestures(onTap = { onClick(d) }, onLongPress = { onLong(d) })
                 }
         ) {
+            val fresh = d.e.time > HistSeen.ts
             if (d.header) {
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .drawBehind {
+                            if (fresh) drawCircle(
+                                Color(0xFF34C759),
+                                radius = 3.5.dp.toPx(),
+                                center = Offset(6.dp.toPx(), size.height / 2f + 3.dp.toPx())
+                            )
+                        }
                         .padding(start = 12.dp, end = 14.dp, top = 8.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2550,6 +2574,13 @@ private fun HistRow(
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .drawBehind {
+                        if (fresh && !d.header) drawCircle(
+                            Color(0xFF34C759),
+                            radius = 3.5.dp.toPx(),
+                            center = Offset(6.dp.toPx(), 6.dp.toPx() + 10.dp.toPx())
+                        )
+                    }
                     .padding(start = 12.dp, end = 14.dp, top = 6.dp, bottom = 8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

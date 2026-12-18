@@ -9,6 +9,7 @@ import android.os.Looper
 import android.service.notification.StatusBarNotification
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.app.NotificationCompat
@@ -47,6 +48,39 @@ class DHist(
         key = e.skey, pkg = e.pkg, title = e.title, text = e.text, time = e.time,
         intent = null, clearable = false
     )
+}
+
+/** Mốc "đã xem": thông báo đến sau mốc này hiện chấm xanh lá. Mốc cập nhật khi rời bảng Notifications (hoặc khi app dừng lúc đang ở bảng này). */
+object HistSeen {
+    /** Mốc đang dùng để hiện chấm (chỉ đổi lúc vào bảng, nên chấm không biến mất khi đang xem / đang lướt ra). */
+    var ts by mutableLongStateOf(0L)
+        private set
+    private var pending = 0L
+    private var inited = false
+
+    private fun sp(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+
+    fun init(ctx: Context) {
+        if (inited) return
+        inited = true
+        var v = sp(ctx).getLong("hist_seen", -1L)
+        if (v < 0L) {
+            v = System.currentTimeMillis()
+            sp(ctx).edit().putLong("hist_seen", v).apply()
+        }
+        pending = v
+        ts = v
+    }
+
+    fun enter() {
+        ts = pending
+    }
+
+    fun leave(ctx: Context) {
+        pending = System.currentTimeMillis()
+        sp(ctx).edit().putLong("hist_seen", pending).apply()
+    }
 }
 
 private const val HIST_GAP_MS = 30L * 60L * 1000L
