@@ -77,13 +77,23 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             null
         }
-        val ok = text != null && Backup.restore(this, text) { id -> widgetMgr.getAppWidgetInfo(id) != null }
-        if (ok) {
-            Toast.makeText(this, "Đã khôi phục, đang tải lại…", Toast.LENGTH_SHORT).show()
-            recreate()
-        } else {
-            Toast.makeText(this, "File sao lưu không hợp lệ", Toast.LENGTH_SHORT).show()
-        }
+        Toast.makeText(this, "Đang khôi phục…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val ok = text != null && Backup.restore(this, text) { id -> widgetMgr.getAppWidgetInfo(id) != null }
+            runOnUiThread {
+                if (ok) {
+                    val rep = Backup.report
+                    Toast.makeText(
+                        this,
+                        "Đã khôi phục" + (if (rep.isNotEmpty()) ". " + rep else ""),
+                        Toast.LENGTH_LONG
+                    ).show()
+                    recreate()
+                } else {
+                    Toast.makeText(this, "File sao lưu không hợp lệ", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
     }
 
     private val phonePerm =
