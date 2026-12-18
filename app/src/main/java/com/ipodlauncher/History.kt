@@ -245,6 +245,50 @@ object HistoryStore {
         return 0
     }
 
+    /** Xuất toàn bộ lịch sử cho file sao lưu: mỗi dòng [skey, nkey, pkg, title, text, time], cũ -> mới. */
+    fun exportJson(ctx: Context): org.json.JSONArray {
+        val arr = org.json.JSONArray()
+        try {
+            db(ctx).rawQuery("SELECT skey,nkey,pkg,title,text,time FROM h ORDER BY time ASC, id ASC", null).use { c ->
+                while (c.moveToNext()) {
+                    arr.put(
+                        org.json.JSONArray()
+                            .put(c.getString(0) ?: "").put(c.getString(1) ?: "").put(c.getString(2) ?: "")
+                            .put(c.getString(3) ?: "").put(c.getString(4) ?: "").put(c.getLong(5))
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return arr
+    }
+
+    /** Thay toàn bộ lịch sử bằng dữ liệu trong file sao lưu; [fixNkey] đổi số hiệu profile cho khớp máy này. */
+    fun importJson(ctx: Context, arr: org.json.JSONArray, fixNkey: (String) -> String) {
+        try {
+            val d = db(ctx)
+            d.beginTransaction()
+            try {
+                d.execSQL("DELETE FROM h")
+                for (i in 0 until arr.length()) {
+                    val r = arr.optJSONArray(i) ?: continue
+                    d.execSQL(
+                        "INSERT INTO h(skey,nkey,pkg,title,text,time) VALUES(?,?,?,?,?,?)",
+                        arrayOf<Any>(
+                            r.optString(0), fixNkey(r.optString(1)), r.optString(2),
+                            r.optString(3), r.optString(4), r.optLong(5)
+                        )
+                    )
+                }
+                d.setTransactionSuccessful()
+            } finally {
+                d.endTransaction()
+            }
+        } catch (_: Exception) {
+        }
+        bump()
+    }
+
     /** Xoá 1 thông báo khỏi lịch sử (đã được xác nhận ở giao diện). */
     fun delete(ctx: Context, id: Long) {
         val c = ctx.applicationContext

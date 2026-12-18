@@ -275,7 +275,7 @@ object NotifStore {
  * chat (MessagingStyle: Messenger, Zalo, Telegram...) -> từng tin; InboxStyle -> từng dòng.
  * EXTRA_TEXT chỉ chứa tin cuối nên trước đây launcher chỉ thấy 1 tin.
  */
-private fun extractLines(n: Notification, title: String): List<String> {
+private fun extractLines(ctx: Context, sbn: StatusBarNotification, n: Notification, title: String, text: String): List<String> {
     try {
         val ms = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
         if (ms != null) {
@@ -306,7 +306,55 @@ private fun extractLines(n: Notification, title: String): List<String> {
         }
     } catch (_: Throwable) {
     }
-    return emptyList()
+    // Thông báo tự vẽ giao diện (RemoteViews) hoặc giấu nội dung ngoài các trường chuẩn (vd FilterBox của Samsung)
+    return extractHidden(ctx, sbn, n, title, text)
+}
+
+/**
+ * Nội dung "ẩn" mà EXTRA_TITLE / EXTRA_TEXT không chứa:
+ * 1) chữ nằm trong layout tuỳ biến (bigContentView / headsUpContentView / contentView) -> dựng lại RemoteViews rồi gom mọi TextView;
+ * 2) các trường chữ phụ (subText, summaryText, infoText).
+ * Chỉ dùng khi thông báo không có danh sách tin chuẩn.
+ */
+private fun extractHidden(ctx: Context, sbn: StatusBarNotification, n: Notification, title: String, text: String): List<String> {
+    val out = LinkedHashSet<String>()
+    val skip = HashSet<String>()
+    skip.add(title.trim())
+    skip.add(text.trim())
+    try {
+        val pm = ctx.packageManager
+        skip.add(pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString().trim())
+    } catch (_: Throwable) {
+    }
+    fun add(raw: CharSequence?) {
+        val t = raw?.toString()?.trim().orEmpty()
+        if (t.length < 2 || t in skip) return
+        if (t.length <= 8 && t.any { it.isDigit() } && t.all { it.isDigit() || it in ":.APMapm SCH" }) return // giờ giấc
+        out.add(t)
+    }
+    @Suppress("DEPRECATION")
+    val views = listOfNotNull(n.bigContentView, n.headsUpContentView, n.contentView)
+    for (rv in views) {
+        try {
+            val v = rv.apply(ctx, android.widget.FrameLayout(ctx))
+            fun walk(x: android.view.View) {
+                if (x is android.widget.TextView) add(x.text)
+                if (x is android.view.ViewGroup) for (i in 0 until x.childCount) walk(x.getChildAt(i))
+            }
+            walk(v)
+        } catch (_: Throwable) {
+        }
+    }
+    val ex = n.extras
+    if (ex != null) {
+        for (k in listOf(Notification.EXTRA_SUB_TEXT, Notification.EXTRA_SUMMARY_TEXT, Notification.EXTRA_INFO_TEXT)) {
+            try {
+                add(ex.getCharSequence(k))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+    return out.toList().takeLast(MAX_LINES)
 }
 
 private const val MAX_LINES = 15
@@ -356,7 +404,7 @@ class NotifService : NotificationListenerService() {
                 if (t.isNullOrBlank()) null
                 else NotifAction(t, a.actionIntent, a.remoteInputs?.firstOrNull { ri -> ri.allowFreeFormInput })
             }
-            val lines = extractLines(n, title)
+            val lines = extractLines(this, sbn, n, title, text)
             map.getOrPut(sbn.packageName + "|" + uidOf(this, sbn.user)) { mutableListOf() }.add(
                 NotifItem(
                     sbn.key, sbn.packageName, title, text, sbn.postTime,
