@@ -737,11 +737,50 @@ fun HomePage(
         else if (mode == 1) allEntries
         else if (mode == 2) emptyList()
         else floatPinned(floatNotified(baseEntries, notifs), pinned)
+    // ----- Tóm tắt thông báo (Gemini) -----
+    val sumApps = remember { SummaryBox() }
+    val sumNoti = remember { SummaryBox() }
+    val appByPkg = remember(apps) { apps.groupBy { it.component.packageName }.mapValues { it.value.first().label } }
+    fun labelOfPkg(pkg: String): String = appByPkg[pkg] ?: PkgIcons.get(ctx, pkg).first ?: pkg
+    val sumAppsOn = Summarizer.appsOn(ctx) && mode == 0 && !searching
+    val sumNotiOn = Summarizer.notiOn(ctx) && mode == 2 && !searching
+    val appsLines: List<String> =
+        if (!sumAppsOn) emptyList()
+        else notifs.values.flatten()
+            .filter { !it.isMedia && !NotifStore.isPinned(it.key) }
+            .sortedBy { it.time }
+            .mapNotNull { Summarizer.lineOf(labelOfPkg(it.pkg), it.title, it.text, it.lines) }
+    val notiLines: List<String> =
+        if (!sumNotiOn) emptyList()
+        else histEntries
+            .filter { it.time > HistSeen.ts }
+            .sortedBy { it.time }
+            .mapNotNull { e ->
+                Summarizer.lineOf(appByNkey[e.nkey]?.label ?: labelOfPkg(e.pkg), e.title, e.text)
+            }
+    val appsSig = appsLines.joinToString("\n")
+    val notiSig = notiLines.joinToString("\n")
+    LaunchedEffect(appsSig, sumApps.tick, sumAppsOn) {
+        if (!sumAppsOn) return@LaunchedEffect
+        if (appsLines.isNotEmpty()) delay(1200)
+        Summarizer.run(ctx, sumApps, appsLines, "đang hiện trên điện thoại (chưa đọc)")
+    }
+    LaunchedEffect(notiSig, sumNoti.tick, sumNotiOn) {
+        if (!sumNotiOn) return@LaunchedEffect
+        if (notiLines.isNotEmpty()) delay(1200)
+        Summarizer.run(ctx, sumNoti, notiLines, "mới đến (chưa xem)")
+    }
+    fun summaryRow(id: String, box: SummaryBox, lines: List<String>): List<DItem> =
+        if (lines.isEmpty()) emptyList()
+        else listOf(DSummary(id, box.text, box.loading, box.error) { box.tick++ })
+
     val display: List<DItem> =
         if (mode == 2 && !searching) {
             val live = HashMap<String, NotifItem>()
             for (l in notifs.values) for (n in l) live[n.key] = n
-            buildHistDisplay(histEntries, appByNkey, live)
+            summaryRow("noti", sumNoti, notiLines) + buildHistDisplay(histEntries, appByNkey, live)
+        } else if (mode == 0 && !searching) {
+            summaryRow("apps", sumApps, appsLines) + buildDisplay(entries, expanded, notifs, widgetMap)
         } else {
             buildDisplay(entries, expanded, notifs, widgetMap)
         }
@@ -1030,6 +1069,7 @@ fun HomePage(
             is DNotif -> if (st.sub >= 0) runNotifAction(item, st.sub) else openNotif(item.n, item.app)
             is DHist -> if (st.sub >= 0) runHistAction(item, st.sub) else openHist(item)
             is DWidget -> {}
+            is DSummary -> {}
         }
     }
 
@@ -1046,6 +1086,7 @@ fun HomePage(
             is DFolder -> {}
             is DHist -> {}
             is DWidget -> {}
+            is DSummary -> {}
         }
     }
 
@@ -1951,7 +1992,7 @@ fun AppList(
                         }
                     }
                     .then(
-                        if (hl != null && d !is DWidget) Modifier.drawBehind { drawBarSlice(hl, state, idx, hlTop, pal.highlight) }
+                        if (hl != null && d !is DWidget && d !is DSummary) Modifier.drawBehind { drawBarSlice(hl, state, idx, hlTop, pal.highlight) }
                         else Modifier
                     )
                 // dòng này đang nằm dưới vạch xanh? (vạch là vị trí, nên chữ nào trôi qua vạch thì đổi màu)
@@ -2018,6 +2059,7 @@ fun AppList(
                         onBadge = { onBadge(d) }
                     )
                     is DWidget -> WidgetRow(d, frame)
+                    is DSummary -> SummaryRow(d, frame, pal)
                     is DHist -> {
                         val bodySel by remember(d.key, idx) {
                             derivedStateOf {

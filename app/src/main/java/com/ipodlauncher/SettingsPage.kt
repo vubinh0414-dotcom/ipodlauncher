@@ -219,6 +219,12 @@ fun SettingsPage(
     var showHome by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
     var showHist by remember { mutableStateOf(false) }
+    var sumNoti by remember { mutableStateOf(Summarizer.notiOn(ctx)) }
+    var sumApps by remember { mutableStateOf(Summarizer.appsOn(ctx)) }
+    var gemKey by remember { mutableStateOf(Summarizer.apiKey(ctx)) }
+    var gemModel by remember { mutableStateOf(Summarizer.model(ctx)) }
+    var editKey by remember { mutableStateOf(false) }
+    var editModel by remember { mutableStateOf(false) }
     val baseInt = if (dark) ts.darkBase else ts.lightBase
     val c = Color(baseInt)
     val slots = listOf("Trên", "Trái", "Phải", "Dưới")
@@ -370,6 +376,29 @@ fun SettingsPage(
                 onClick = { showHist = true }
             )
 
+            Sec(pal, "TÓM TẮT THÔNG BÁO (GEMINI)")
+            SToggle(pal, "Tóm tắt ở bảng Notifications", sumNoti) {
+                sumNoti = it
+                Summarizer.setNotiOn(ctx, it)
+            }
+            SToggle(pal, "Tóm tắt ở bảng Apps", sumApps) {
+                sumApps = it
+                Summarizer.setAppsOn(ctx, it)
+            }
+            SRow(
+                pal, "Gemini API key",
+                value = if (gemKey.isEmpty()) "chưa nhập" else "••••" + gemKey.takeLast(4),
+                onClick = { editKey = true }
+            )
+            SRow(pal, "Model", value = gemModel, onClick = { editModel = true })
+            Text(
+                "Thông báo chứa OTP / mã xác thực bị lọc, không gửi đi. Các thông báo còn lại được gửi tới Google Gemini để tóm tắt. " +
+                    "Bảng Notifications tóm tắt các thông báo có chấm xanh; bảng Apps tóm tắt thông báo đang hiện (trừ thông báo đã ghim).",
+                color = pal.screenFg.copy(alpha = 0.55f),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(14.dp)
+            )
+
             Sec(pal, "SAO LƯU")
             SRow(pal, "Sao lưu cài đặt ra file", onClick = { env.startBackup() })
             SRow(pal, "Khôi phục cài đặt từ file", onClick = { env.startRestore() })
@@ -402,6 +431,52 @@ fun SettingsPage(
                 pick = -1
             },
             onDismiss = { pick = -1 }
+        )
+    }
+    if (editKey) {
+        var tmp by remember { mutableStateOf(gemKey) }
+        AlertDialog(
+            onDismissRequest = { editKey = false },
+            title = { Text("Gemini API key") },
+            confirmButton = {
+                TextButton(onClick = {
+                    gemKey = tmp.trim()
+                    Summarizer.setApiKey(ctx, gemKey)
+                    editKey = false
+                }) { Text("Lưu") }
+            },
+            dismissButton = { TextButton(onClick = { editKey = false }) { Text("Huỷ") } },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = tmp,
+                    onValueChange = { tmp = it },
+                    singleLine = true,
+                    placeholder = { Text("AIza…") }
+                )
+            }
+        )
+    }
+    if (editModel) {
+        var tmp by remember { mutableStateOf(gemModel) }
+        AlertDialog(
+            onDismissRequest = { editModel = false },
+            title = { Text("Model Gemini") },
+            confirmButton = {
+                TextButton(onClick = {
+                    Summarizer.setModel(ctx, tmp)
+                    gemModel = Summarizer.model(ctx)
+                    editModel = false
+                }) { Text("Lưu") }
+            },
+            dismissButton = { TextButton(onClick = { editModel = false }) { Text("Huỷ") } },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = tmp,
+                    onValueChange = { tmp = it },
+                    singleLine = true,
+                    placeholder = { Text("gemini-2.5-flash") }
+                )
+            }
         )
     }
     if (showHist) {
